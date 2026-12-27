@@ -453,6 +453,7 @@ function auswerten(texte, daten, jetzt, tzMin, mitKarte) {
   r.hoehenmeter = Math.round(summe("fall"));
   r.luecken = summe("luecken");
   r.genau = l.genau;
+  r.fahrten = fahrten.filter(f => f.art === "abfahrt" || f.art === "lift").map(f => ({ ab: f.art === "abfahrt", von: p[f.a].t, bis: p[f.b].t, m: f.m || 0, sek: f.sek || 0, fall: f.fall || 0, max: f.max || 0, luecken: f.luecken || 0 }));
   if (ab.length) {
     const u = ab[ab.length - 1];
     r.letzte = { max: u.max ? Math.round(u.max * 3.6) : null, schnitt: u.sek ? Math.round(u.m / u.sek * 3.6) : 0, pisten: gefahrenePisten(p, u, karte).map(z => z.nr).filter(Boolean) };

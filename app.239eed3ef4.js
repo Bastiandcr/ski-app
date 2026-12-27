@@ -1,5 +1,5 @@
 
-const D = window.DATEN; let dunkel = false;
+const D = window.DATEN;
 let r = D.r; const $ = i => document.getElementById(i), T = D.t || {};
 // ---------- Kopf, Tageswerte, Fahrten ----------
 const el = (t, k, x) => { const e = document.createElement(t); if (k) e.className = k; if (x !== undefined) e.textContent = x; return e; };
@@ -210,7 +210,7 @@ function beschrifte() {
   if (p) { g.setTransform(Q, 0, 0, Q, 0, 0); const w = Math.max(20, (genauigkeit || 0) * brenn() / p[2]); g.fillStyle = ICH + "33"; g.beginPath(); g.ellipse(p[0], p[1], w, Math.max(13, w * Math.sin(neig)), 0, 0, 7); g.fill(); for (const [k, f] of [[13, "#0004"], [12, "#fff"], [8.5, r.veraltet ? "#8a8a8a" : ICH]]) { g.fillStyle = f; g.beginPath(); g.arc(p[0], p[1], k, 0, 7); g.fill(); } }
   return weiter;
 }
-const zeichne = () => { if (!offen && !dunkel) { offen = true; requestAnimationFrame(male); } };
+const zeichne = () => { if (!offen) { offen = true; requestAnimationFrame(male); } };
 // Ruckelt es, sinkt die Bildauflösung des Bergs stufenweise; Schrift bleibt immer scharf
 let guete = 1, bildzeiten = [], letztes = 0;
 function tempo(t) { const d = t - letztes; letztes = t; if (d > 4 && d < 120) bildzeiten.push(d); if (bildzeiten.length < 40) return; const m = bildzeiten.sort((a, b) => a - b)[20]; bildzeiten = []; if (m > 25 && guete > .5) { guete *= .78; document.body.classList.toggle("schlicht", guete < .7); groesse(); } }
@@ -232,7 +232,7 @@ const freiOben = () => $("oben").getBoundingClientRect().bottom;
 const alles = sofort => { folgen = false; const [x0, y0, x1, y1] = arena, x = (x0 + x1) / 2, y = (y0 + y1) / 2, a = B < H ? 1.02 : 0, d = B < H ? 27000 : 21000; if (sofort === true) { zx = x; zy = y; dist = d; az = a; kamera(true); zeichne(); } else flieg(x, y, d, a); };
 const zuMir = (neu, sofort) => { if (!ich) return alles(sofort); folgen = true; if (sofort) { zx = ich[0]; zy = ich[1]; dist = 3600; az = 0; kamera(true); zeichne(); } else flieg(ich[0], ich[1], neu === true ? dist : 2600, neu === true ? az : 0); };
 // Wird vom Skript aufgerufen, sobald Overland neue Punkte geschrieben hat oder das iPhone eine frische Position kennt.
-function neu(n) { r = n; genauer = null; standort(); folgeRoute(); kopf(); werte(); $("ich").style.display = ich ? "" : "none"; folgen ? zuMir(true) : zeichne(); }
+function neu(n) { rAlle = n; r = gezaehlt(); genauer = null; standort(); folgeRoute(); kopf(); werte(); steuer(); $("ich").style.display = ich ? "" : "none"; folgen ? zuMir(true) : zeichne(); }
 function position(lon, lat, m) { genauigkeit = m; genauer = [lon, lat]; ich = M(lon, lat); if (r.ohne) kopf(); folgeRoute(); $("ich").style.display = ""; folgen ? zuMir(true) : zeichne(); }
 
 // ---------- Routenplaner ----------
@@ -626,7 +626,7 @@ return { WERTE, schluessel, lies, code, tagName, adresse, tageswert, rangliste, 
 })();
 // Die Hülle holt sich alle Bruchteile einer Sekunde ab, was nur sie kann: speichern, anrufen, Claude öffnen, kopieren
 const auftraege = [], wunsch = () => auftraege.length ? JSON.stringify(auftraege.splice(0)) : null;
-const FMERK = "ski-freunde", kreis = (() => { let s = D.f; if (!s) try { s = JSON.parse(localStorage.getItem(FMERK)); } catch (e) {} s = s || {}; return { name: s.name || "", freunde: Array.isArray(s.freunde) ? s.freunde : [], liga: s.liga || null, weg: s.weg || null, nach: s.nach || {}, fertig: s.fertig || {} }; })();
+const FMERK = "ski-freunde", kreis = (() => { let s = D.f; if (!s) try { s = JSON.parse(localStorage.getItem(FMERK)); } catch (e) {} s = s || {}; return { name: s.name || "", freunde: Array.isArray(s.freunde) ? s.freunde : [], liga: s.liga || null, zaehl: s.zaehl || {}, weg: s.weg || null, nach: s.nach || {}, fertig: s.fertig || {} }; })();
 const merkeKreis = () => { if (!D.vorschau) return auftraege.push({ merke: kreis }); try { localStorage.setItem(FMERK, JSON.stringify(kreis)); } catch (e) {} };
 const verweis = (k, x, url) => { const a = el("a", k, x); a.href = url; if (/^https/.test(url)) { a.target = "_blank"; a.rel = "noopener"; } a.onclick = e => { if (gezogen) return e.preventDefault();  }; return a; };
 const kopiere = (x, b) => { const alt = b.textContent, gut = () => { b.textContent = "Kopiert"; setTimeout(() => { b.textContent = alt; }, 2000); }; navigator.clipboard.writeText(x).then(gut, () => { b.textContent = "Kopieren ging nicht"; }); };
@@ -654,6 +654,36 @@ function malefrag(p) {
   f.onsubmit = e => { e.preventDefault(); frage(i.value); i.value = ""; i.blur(); }; w.style.margin = "0 0 16px"; for (const q of ["Wie war mein Tag?", "Bis wann fährt die Rosenalmbahn?", "Leichte Runde, eine Stunde", "Meine längste Abfahrt?"]) w.append(knopf("", q, () => frage(q)));
   fragTeile = [f, v, w, el("p", "hinweis", "Fragen zu deinem Tag, zu Liftzeiten und Routen beantwortet die App selbst, auch ohne Netz. Für alles andere bietet sie dir Claude an.")]; p.replaceChildren(...fragTeile);
 }
+// ---------- Start, Pause, Stopp ----------
+const Zaehl = (() => {
+// stand: { "2026-12-28": { s: "l" | "p" | "s", i: [[von, bis | null], …] } }, l = läuft, p = Pause, s = beendet
+const heute = (stand, tag) => (stand && stand[tag] && Array.isArray(stand[tag].i) && stand[tag].i.length ? stand[tag] : null);
+function druecke(stand, tag, was, jetzt, ab) {
+  const n = { ...stand }, a = heute(stand, tag), i = a ? a.i.map(z => [...z]) : [], l = i[i.length - 1];
+  if (was === "start") { if (!l || l[1] !== null) i.push([ab || jetzt, null]); } else if (l && l[1] === null) l[1] = jetzt;
+  if (i.length) n[tag] = { s: was === "start" ? "l" : was === "pause" ? "p" : "s", i }; for (const t of Object.keys(n).sort().slice(0, -14)) delete n[t]; return n;
+}
+const dauer = (a, jetzt) => a ? a.i.reduce((s, [v, b]) => s + Math.max(0, (b === null ? jetzt : b) - v), 0) : 0;
+// Eine Fahrt zählt, wenn ihre Mitte in der gezählten Zeit liegt.
+function anwenden(r, stand, tag) {
+  const a = heute(stand, tag); if (!a || !r || !r.fahrten) return r;
+  const drin = f => { const m = (f.von + f.bis) / 2; return a.i.some(([v, b]) => m >= v && (b === null || m <= b)); }, l = r.fahrten.filter(drin), ab = l.filter(f => f.ab), s = k => ab.reduce((x, f) => x + f[k], 0), m = ab.reduce((x, f) => Math.max(x, f.max), 0), u = r.fahrten.filter(f => f.ab).pop();
+  return { ...r, abfahrten: ab.length, lifte: l.length - ab.length, km: s("m") / 1000, hoehenmeter: Math.round(s("fall")), luecken: s("luecken"), max: m ? Math.round(m * 3.6) : null, schnitt: s("sek") ? Math.round(s("m") / s("sek") * 3.6) : null, letzte: u && drin(u) ? r.letzte : null, ...(r.liste ? { liste: r.liste.filter(drin) } : {}) };
+}
+return { heute, druecke, dauer, anwenden };
+})();
+let rAlle = r, steuerBild = "";
+const gezaehlt = () => Zaehl.anwenden(rAlle, kreis.zaehl, Liga.tagName(Date.now()));
+r = gezaehlt();
+const steuerText = () => D.steuerText ? D.steuerText() : rAlle.ohne ? "Dafür brauchst du die App Overland." : rAlle.punkte && Date.now() - (rAlle.zeit || 0) < 15 * 60000 ? "Läuft auch gesperrt, solange Overland an ist." : "Von Overland kommt gerade nichts. Schau dort, ob „Tracking Enabled“ an ist.";
+function druecke(was, ab) { kreis.zaehl = Zaehl.druecke(kreis.zaehl, Liga.tagName(Date.now()), was, Date.now(), ab); merkeKreis(); r = gezaehlt(); steuerBild = ""; kopf(); werte(); steuer(); if (was === "stopp") ligaAbgleich(true); }
+function steuer() {
+  const a = Zaehl.heute(kreis.zaehl, Liga.tagName(Date.now())), min = Math.floor(Zaehl.dauer(a, Date.now()) / 60000), zeit = a ? Math.floor(min / 60) + ":" + String(min % 60).padStart(2, "0") + " h" : "", erste = !a && rAlle.fahrten && rAlle.fahrten[0], s = a ? a.s : "";
+  const [n, u, t] = s === "l" ? ["Zählt mit", steuerText(), [["Pause", "h", "pause"], ["Stopp", "r", "stopp"]]] : s === "p" ? ["Pause", "Fahrten in der Pause zählen nicht.", [["Weiter", "", "start"], ["Stopp", "r", "stopp"]]] : s === "s" ? ["Beendet", kreis.liga ? "Deine Werte kommen in die Bestenliste." : "Dein Tag ist fertig.", [["Wieder starten", "h", "start"]]] : erste ? ["Start vergessen?", "Du fährst seit " + uhrzeit(erste.von) + " Uhr. Mitzählen?", [["Ja, mitzählen", "", "start", erste.von], ["Nein, ab jetzt", "h", "start"]]] : ["Bereit", "Tippe auf Start, bevor du losfährst.", [["Start", "", "start"]]];
+  const bild = [n, u, zeit].join("|"); if (bild === steuerBild) return; steuerBild = bild; const z = el("div", "z"), k = el("div", "t"); z.append(el("i"), el("b", "", n), el("span", "", zeit)); for (const [x, c, was, ab] of t) k.append(knopf(c, x, () => druecke(was, ab))); $("steuer").className = s; $("steuer").replaceChildren(z, el("p", "", u), k);
+  $("stand").className = "glas " + s; $("stand").lastChild.textContent = s || erste ? n : "Start"; if (bereit) masse();
+}
+$("stand").onclick = () => zeigeReiter("heute"); setInterval(() => { if (!document.hidden) steuer(); }, 5000);
 let ligaStand = null, ligaFehler = "", ligaNach = "km", ligaHeute = true, ligaZuletzt = 0, freundNeu = false, ligaNeu = false;
 const BEISPIEL = { a: { n: "Anna", tage: { h: { km: 21.4, ab: 11, hm: 3920, max: 61, schnitt: 34 } } }, b: { n: "Paul", tage: { h: { km: 9.7, ab: 6, hm: 1840, max: 52, schnitt: 29 } } } };
 const ligaHol = async (rest, wert) => { const o = new AbortController(), z = setTimeout(() => o.abort(), 12000); try { const a = await fetch(Liga.adresse(kreis.liga, rest), wert === undefined ? { cache: "no-store", signal: o.signal } : { method: "PUT", body: JSON.stringify(wert), signal: o.signal }); if (!a.ok) throw new Error(a.status === 401 || a.status === 403 ? "regeln" : "netz"); return await a.json(); } finally { clearTimeout(z); } };
@@ -790,7 +820,7 @@ let erst = true;
 // Maße der Oberfläche: wie weit das Blatt fährt und wo die Karte keine Schrift hinsetzen darf
 function masse() {
   const u = H - $("reiter").offsetTop, h = voll ? H : Math.max(u + 60, H - freiOben() - 10); blatt.style.height = h + "px"; bmax = h + 30; if (!zug) { feder++; lage(auf ? 0 : bmax); }
-  $("knoepfe").style.bottom = u + 14 + "px"; $("osm").style.bottom = u + 70 + "px"; $("tasche").style.bottom = u + 12 + "px"; tabu = ["oben", "knoepfe", "osm", "tasche"].map(i => $(i).getBoundingClientRect()).map(q => [q.x + q.width / 2, q.y + q.height / 2, q.width + 4, q.height + 4]); tabu.push([B / 2, H, B, u * 2 + 8]);
+  $("knoepfe").style.bottom = u + 14 + "px"; $("stand").style.bottom = u + 12 + "px"; $("osm").style.bottom = u + 64 + "px"; tabu = ["oben", "knoepfe", "osm", "stand"].map(i => $(i).getBoundingClientRect()).map(q => [q.x + q.width / 2, q.y + q.height / 2, q.width + 4, q.height + 4]); tabu.push([B / 2, H, B, u * 2 + 8]);
 }
 function groesse() {
   // Eingebettet melden manche iPhone-Ansichten nur einfache Auflösung. Deshalb am Handy immer dreifach, am PC mindestens doppelt zeichnen.
@@ -798,7 +828,7 @@ function groesse() {
   for (const [e, f] of [[c, q], [g3, Math.min(q, 2.6) * guete]]) { const w = Math.round(B * f), h = Math.round(H * f); if (e.width !== w || e.height !== h) { e.width = w; e.height = h; } }
   masse(); if (bereit && erst && B && H) { erst = false; ich && r.ort && r.ort.gebiet ? zuMir(false, true) : alles(true); } zeichne();
 }
-standort(); folgeRoute(); weiter(); kopf(); werte(); seite(false, null); { const o = new ResizeObserver(() => { if (B && H) { masse(); zeichne(); } }); o.observe($("oben")); } if (!ich) $("ich").style.display = "none"; new ResizeObserver(groesse).observe(c); for (const n of ["resize", "orientationchange", "pageshow"]) addEventListener(n, groesse);
+standort(); folgeRoute(); weiter(); kopf(); werte(); steuer(); seite(false, null); { const o = new ResizeObserver(() => { if (B && H) { masse(); zeichne(); } }); o.observe($("oben")); } if (!ich) $("ich").style.display = "none"; new ResizeObserver(groesse).observe(c); for (const n of ["resize", "orientationchange", "pageshow"]) addEventListener(n, groesse);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) groesse(); }); setInterval(() => { if (!document.hidden && (c.clientWidth !== B || c.clientHeight !== H)) groesse(); }, 400);
 (async () => {
   if (!T.netze) throw new Error("Die Datei ski-berg.json fehlt. Die Werte unter Heute gehen trotzdem.");
