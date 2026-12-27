@@ -683,6 +683,7 @@ function steuer() {
   const bild = [n, u, zeit].join("|"); if (bild === steuerBild) return; steuerBild = bild; const z = el("div", "z"), k = el("div", "t"); z.append(el("i"), el("b", "", n), el("span", "", zeit)); for (const [x, c, was, ab] of t) k.append(knopf(c, x, () => druecke(was, ab))); $("steuer").className = s; $("steuer").replaceChildren(z, el("p", "", u), k);
   $("stand").className = "glas " + s; $("stand").lastChild.textContent = s || erste ? n : "Start"; if (bereit) masse();
 }
+if (!D.vorschau) { const w = setInterval(() => { if (!bereit || document.hidden) return; clearInterval(w); setTimeout(() => { $("osm").style.transition = "opacity .5s"; $("osm").style.opacity = 0; setTimeout(() => { $("osm").style.display = "none"; masse(); zeichne(); }, 520); }, 6000); }, 300); }
 $("stand").onclick = () => zeigeReiter("heute"); setInterval(() => { if (!document.hidden) steuer(); }, 5000);
 let ligaStand = null, ligaFehler = "", ligaNach = "km", ligaHeute = true, ligaZuletzt = 0, freundNeu = false, ligaNeu = false;
 const BEISPIEL = { a: { n: "Anna", tage: { h: { km: 21.4, ab: 11, hm: 3920, max: 61, schnitt: 34 } } }, b: { n: "Paul", tage: { h: { km: 9.7, ab: 6, hm: 1840, max: 52, schnitt: 29 } } } };
