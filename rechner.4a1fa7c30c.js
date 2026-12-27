@@ -466,26 +466,45 @@ function auswerten(texte, daten, jetzt, tzMin, mitKarte) {
 
 return { auswerten, kartendaten };
 })();
-// Rechnet im Hintergrund, damit die Karte flüssig bleibt. Punkte liegen nur auf diesem Handy (IndexedDB) und nur für heute und gestern.
+// Rechnet im Hintergrund, damit die Karte flüssig bleibt. Punkte kommen vom Handy selbst oder von Overland und liegen in IndexedDB.
 const { auswerten, kartendaten } = Kern;
-let daten = null, zeilen = [], offenZuSchreiben = [], db = null;
+const TAGE = 7, NAHE = 120000;
+let daten = null, tage = {}, offenZuSchreiben = [], db = null, letzterSchluessel = "", geaendert = new Set();
 const tagVon = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 let tag = tagVon(Date.now());
+const von = t => tage[t] || (tage[t] = { eigen: [], weg: [], zeiten: [], sortiert: true });
 const warte = q => new Promise((ja, nein) => { q.onsuccess = () => ja(q.result); q.onerror = () => nein(q.error); });
 async function oeffne() { const q = indexedDB.open("ski-tag", 1); q.onupgradeneeded = () => { q.result.createObjectStore("teile", { autoIncrement: true }).createIndex("tag", "tag"); }; return warte(q); }
+const merkeWeg = (t, zeilen) => { const d = von(t); for (const z of zeilen) { d.weg.push(z); d.zeiten.push(Date.parse(JSON.parse(z).properties.timestamp)); } d.sortiert = false; };
 async function lade() {
-  try { db = await oeffne(); const s = db.transaction("teile", "readwrite").objectStore("teile"), gestern = tagVon(Date.now() - 864e5);
-    s.index("tag").openCursor(IDBKeyRange.upperBound(gestern, true)).onsuccess = e => { const c = e.target.result; if (c) { c.delete(); c.continue(); } };
-    zeilen = (await warte(s.index("tag").getAll(tag))).flatMap(q => q.zeilen); } catch (e) { db = null; }
+  try { db = await oeffne(); const s = db.transaction("teile", "readwrite").objectStore("teile"), alt = tagVon(Date.now() - TAGE * 864e5);
+    s.index("tag").openCursor(IDBKeyRange.upperBound(alt)).onsuccess = e => { const c = e.target.result; if (c) { c.delete(); c.continue(); } };
+    for (const q of await warte(s.index("tag").getAll(IDBKeyRange.lowerBound(alt, true)))) { if (q.key) { merkeWeg(q.tag, q.zeilen); if (q.key > letzterSchluessel) letzterSchluessel = q.key; } else for (const z of q.zeilen) von(q.tag).eigen.push(z); if (q.tag < tag) geaendert.add(q.tag); }
+  } catch (e) { db = null; }
 }
-function schreibe() { if (!offenZuSchreiben.length) return; const z = offenZuSchreiben; offenZuSchreiben = []; if (!db) return; try { const t = db.transaction("teile", "readwrite"); t.objectStore("teile").add({ tag, zeilen: z }); t.onerror = () => postMessage({ art: "voll" }); } catch (e) { postMessage({ art: "voll" }); } }
-const rechne = () => { const t0 = performance.now(), jetzt = Date.now(), r = auswerten([zeilen.join("\n")], daten, jetzt, -new Date(jetzt).getTimezoneOffset(), true); return { r, ms: performance.now() - t0 }; };
+const lege = s => { if (!db) return; try { const t = db.transaction("teile", "readwrite"); t.objectStore("teile").add(s); t.onerror = () => postMessage({ art: "voll" }); } catch (e) { postMessage({ art: "voll" }); } };
+function schreibe() { if (!offenZuSchreiben.length) return; const z = offenZuSchreiben; offenZuSchreiben = []; lege({ tag, zeilen: z }); }
+// Beide Quellen gleichzeitig ergäben Zickzack und zu viele Kilometer. Wo Overland Punkte hat, zählt nur Overland.
+function zeilen(t) {
+  const d = von(t); if (!d.weg.length) return d.eigen; if (!d.sortiert) { d.zeiten.sort((a, b) => a - b); d.sortiert = true; }
+  const frei = z => { const x = Date.parse(JSON.parse(z).properties.timestamp); let a = 0, b = d.zeiten.length; while (a < b) { const m = (a + b) >> 1; if (d.zeiten[m] < x) a = m + 1; else b = m; } return !(d.zeiten[a] - x < NAHE || x - d.zeiten[a - 1] < NAHE); };
+  return d.weg.concat(d.eigen.filter(frei));
+}
+const werte = (t, jetzt, karte) => auswerten([zeilen(t).join("\n")], daten, jetzt, -new Date(jetzt).getTimezoneOffset(), karte);
+const rechne = () => { const t0 = performance.now(), r = werte(tag, Date.now(), true); return { r, ms: performance.now() - t0 }; };
+// Frühere Tage nachrechnen, damit späte Punkte noch in die Rangliste kommen
+function frueher() { for (const t of geaendert) if (t < tag) { const [j, m, d] = t.split("-").map(Number); postMessage({ art: "frueher", tag: t, r: werte(t, new Date(j, m - 1, d, 23, 59, 59).getTime(), false) }); } geaendert.clear(); }
+const neuerTag = t => { schreibe(); geaendert.add(tag); tag = t; };
 onmessage = async e => {
   const m = e.data;
-  if (m.art === "start") { daten = m.daten; if (!m.nativ) await lade(); postMessage({ art: "bereit", k: kartendaten(daten), ...rechne(), gesichert: !!db }); }
-  if (m.art === "punkt") { const n = tagVon(m.t); if (n !== tag) { schreibe(); tag = n; zeilen = []; } zeilen.push(m.zeile); offenZuSchreiben.push(m.zeile); if (offenZuSchreiben.length >= 10) schreibe(); }
-  if (m.art === "leer") { zeilen = []; tag = tagVon(Date.now()); }
-  if (m.art === "punkte") for (const z of m.zeilen) zeilen.push(z);
+  if (m.art === "start") { daten = m.daten; if (!m.nativ) await lade(); postMessage({ art: "bereit", k: kartendaten(daten), ...rechne(), gesichert: !!db, schluessel: letzterSchluessel }); }
+  if (m.art === "punkt") { const n = tagVon(m.t); if (n !== tag) neuerTag(n); von(tag).eigen.push(m.zeile); offenZuSchreiben.push(m.zeile); if (offenZuSchreiben.length >= 10) schreibe(); }
+  if (m.art === "weg") {
+    const g = {}, alt = tagVon(Date.now() - TAGE * 864e5); for (const f of m.punkte) { const t = f && f.properties && Date.parse(f.properties.timestamp); if (!t || t > Date.now() + 60000) continue; const k = tagVon(t); if (k > alt) (g[k] = g[k] || []).push(JSON.stringify(f)); }
+    for (const [t, z] of Object.entries(g)) { merkeWeg(t, z); lege({ tag: t, key: m.key, zeilen: z }); if (t < tag) geaendert.add(t); } letzterSchluessel = m.key;
+  }
+  if (m.art === "leer") { tage = {}; tag = tagVon(Date.now()); }
+  if (m.art === "punkte") for (const z of m.zeilen) von(tag).eigen.push(z);
   if (m.art === "sichere") schreibe();
-  if (m.art === "rechne") { if (tagVon(Date.now()) !== tag) { schreibe(); tag = tagVon(Date.now()); zeilen = []; } postMessage({ art: "stand", ...rechne() }); }
+  if (m.art === "rechne") { const n = tagVon(Date.now()); if (n !== tag) neuerTag(n); frueher(); postMessage({ art: "stand", tag, ...rechne() }); }
 };

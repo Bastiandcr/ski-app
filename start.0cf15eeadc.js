@@ -1,4 +1,4 @@
-const DATEIEN = {"app": "app.3eed8bb108.js", "huelle": "huelle.138c589113.js", "rechner": "rechner.287aea7102.js", "berg": "berg.6683bf53cf.json", "pisten": "pisten.f3372925e5.json", "netz": "netz.b2a81f0df5.json", "stand": "152254a868", "groesse": {"berg.6683bf53cf.json": 12416328, "pisten.f3372925e5.json": 743096, "netz.b2a81f0df5.json": 85633}};
+const DATEIEN = {"app": "app.aade18aff6.js", "huelle": "huelle.536e8397ad.js", "rechner": "rechner.4a1fa7c30c.js", "berg": "berg.6683bf53cf.json", "pisten": "pisten.f3372925e5.json", "netz": "netz.b2a81f0df5.json", "stand": "755e585545", "groesse": {"berg.6683bf53cf.json": 12416328, "pisten.f3372925e5.json": 743096, "netz.b2a81f0df5.json": 85633}};
 // Startseite: erst installieren, dann Karte und Pisten einmal laden, danach läuft alles ohne Netz.
 (() => {
 const NATIV = !!window.NATIV, $ = i => document.getElementById(i), alsApp = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches, apfel = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
@@ -16,7 +16,7 @@ async function los() {
   try {
     const [daten, netz, berg] = await Promise.all([h(DATEIEN.pisten), h(DATEIEN.netz), h(DATEIEN.berg)]), w = new Worker(DATEIEN.rechner), b = await new Promise((ja, nein) => { w.onmessage = e => ja(e.data); w.onerror = nein; w.postMessage({ art: "start", daten, nativ: NATIV }); });
     const lies = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, r = lies("ski-route");
-    window.DATEN = { r: b.r, k: b.k, n: netz, t: berg, z: r && r.tag === new Date().toDateString() ? r.route : null, v: lies("ski-verlauf") || [], f: lies("ski-freunde") || {} }; window.RECHNER = w; window.GESICHERT = b.gesichert;
+    window.DATEN = { r: b.r, k: b.k, n: netz, t: berg, z: r && r.tag === new Date().toDateString() ? r.route : null, v: lies("ski-verlauf") || [], f: lies("ski-freunde") || {} }; window.RECHNER = w; window.WEGSCHLUESSEL = b.schluessel;
     for (const s of [DATEIEN.app, DATEIEN.huelle]) await new Promise((ja, nein) => { const e = document.createElement("script"); e.src = s; e.onload = ja; e.onerror = nein; document.body.append(e); });
     if (!NATIV && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   } catch (e) { l.textContent = navigator.onLine ? "Das Laden hat nicht geklappt. Schließ die App und öffne sie noch einmal." : "Beim ersten Mal brauchst du Internet. Verbinde dich und öffne die App noch einmal."; }
