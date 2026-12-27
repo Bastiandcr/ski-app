@@ -66,6 +66,10 @@ function baueKarte(daten) {
   return raster;
 }
 
+// Landesstraße durchs Gerlostal als eigenes Raster, damit Auto und Bus nicht als Abfahrt oder Lift gelten
+function baueStrasse(wege) {
+  return baueKarte({ features: Object.values(wege || {}).map(w => ({ geometry: { type: "LineString", coordinates: w.map(q => [q[0] / 1e5, q[1] / 1e5]) }, properties: { typ: "strasse" } })) });
+}
 function abstand(x, y, s) {
   const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1], q = dx * dx + dy * dy;
   const u = q ? Math.max(0, Math.min(1, ((x - s.a[0]) * dx + (y - s.a[1]) * dy) / q)) : 0;
@@ -252,6 +256,17 @@ function endeAmParkplatz(p, a, b, karte) {
   return b;
 }
 
+// Auch ohne Halt: Schnitt dort, wo es auf der Landesstraße weitergeht oder weit weg von allen Pisten so flach wie auf einer Straße.
+function endeAnStrasse(p, a, b, karte) {
+  const flach = (i, j, max) => { const w = strecke(p, i, j); return w.fall < w.m * max; };
+  if (karte.strasse) { let von = -1, x = 0, y = 0, m = 0, fern = 0; for (let i = a; i <= b; i++) {
+    if (von >= 0 && Math.hypot(p[i].x - x, p[i].y - y) < 10) continue; const auf = umkreis(karte.strasse, p[i].x, p[i].y, 30).size > 0;
+    if (auf) { if (von < 0) { von = i; m = 0; } else m += Math.hypot(p[i].x - x, p[i].y - y); x = p[i].x; y = p[i].y; fern = 0; if (m >= 400 && flach(von, i, .11)) { let k = von; while (k > a && Math.hypot(p[k].x - p[von].x, p[k].y - p[von].y) < 300 && !umkreis(karte, p[k].x, p[k].y, 35).size) k--; if (!umkreis(karte, p[k].x, p[k].y, 35).size) return von; let q = k; while (q > a && Math.hypot(p[q].x - p[k].x, p[q].y - p[k].y) < 80 && !(p[q].v !== null && p[q].v < 0.7)) q--; return p[q].v !== null && p[q].v < 0.7 ? q : k; } } // zurück bis zum Ende der Piste oder zur Station
+    else if (von >= 0 && ++fern > 3) von = -1; } }
+  let k = b; while (k > a && !umkreis(karte, p[k].x, p[k].y, 120).size) k--;
+  if (k < b && strecke(p, k, b).m >= 500 && flach(k, b, .07)) return k; return b;
+}
+
 // Höchster Punkt und Liftausstieg sind nicht dasselbe. Die Grenze gehört dorthin, wo man die Trasse verlässt oder betritt.
 function grenzenAmLift(p, fahrten, karte) {
   const amLift = (i, f) => { const e = umkreis(karte, p[i].x, p[i].y, 60, "lift").get(f); return !!e && e.d <= 25; };
@@ -265,15 +280,19 @@ function grenzenAmLift(p, fahrten, karte) {
   return fahrten;
 }
 
+function aufStrasse(p, a, b, karte) {
+  let n = 0, z = 0, letzte = -1e15; for (let i = a; i <= b; i++) { if (p[i].t - letzte < 5000) continue; letzte = p[i].t; n++; if (umkreis(karte.strasse, p[i].x, p[i].y, 30).size) z++; } return n ? z / n : 0;
+}
 const SEILBAHN = ["gondola", "cable_car", "chair_lift", "mixed_lift", "funicular"];
 function einordnen(p, karte) {
   const fahrten = []; let nachLift = false;
   for (const s of hoehenabschnitte(p)) {
-    if (s.dh < 0) s.b = endeAmParkplatz(p, s.a, s.b, karte);
+    if (s.dh < 0) { s.b = endeAnStrasse(p, s.a, endeAmParkplatz(p, s.a, s.b, karte), karte); if (s.b <= s.a) continue; }
     const w = strecke(p, s.a, s.b), k = naehe(p, s.a, s.b, karte), dauer = (p[s.b].t - p[s.a].t) / 1000;
+    const strasse = karte.strasse && aufStrasse(p, s.a, s.b, karte) >= 0.5;
     const gerade = w.luftlinie > 100 && w.weg <= w.luftlinie * 1.06 + 40;
     if (s.dh > 0) {
-      const lift = k.liftAnteil >= 0.6 || (gerade && k.bergAnteil < 0.2 && s.dh / dauer >= 0.4);
+      const lift = k.liftAnteil >= 0.6 || (!strasse && gerade && k.bergAnteil < 0.2 && s.dh / dauer >= 0.4);
       if (lift) { fahrten.push({ art: "lift", a: s.a, b: s.b, lift: k.lift }); nachLift = true; }
       else fahrten.push({ art: "aufstieg", a: s.a, b: s.b, dh: s.dh });
       continue;
@@ -283,7 +302,7 @@ function einordnen(p, karte) {
     const talfahrt = k.lift && SEILBAHN.includes(k.lift.art) && k.liftAnteil >= 0.9 && gerade && spitze !== null && spitze <= liftTempo;
     const amBerg = k.bergAnteil >= 0.6;
     // Neben den Pisten zählt nur die erste Fahrt nach einem Lift. So bleibt die Heimfahrt im Auto draußen.
-    if (talfahrt) fahrten.push({ art: "lift", a: s.a, b: s.b, lift: k.lift });
+    if (talfahrt) fahrten.push({ art: "lift", a: s.a, b: s.b, lift: k.lift }), nachLift = false;
     else if ((amBerg || nachLift) && w.fall >= SCHWELLE && w.m >= 150) {
       nachLift = false;
       const vor = fahrten[fahrten.length - 1], vorvor = fahrten[fahrten.length - 2];
@@ -442,7 +461,7 @@ function auswerten(texte, daten, jetzt, tzMin, mitKarte) {
   haltePosition(p); nutzeBarometer(p); glaetteHoehe(p); rechneTempo(p);
   if (l.alt !== null) r.hoehe = Math.round(l.alt);
   if (!r.veraltet) r.tempo = l.v === null || l.vh === null ? null : Math.round(l.vh * 3.6);
-  const karte = baueKarte(daten), fahrten = grenzenAmLift(p, einordnen(p, karte), karte);
+  const karte = baueKarte(daten); if (daten.strasse) karte.strasse = baueStrasse(daten.strasse); const fahrten = grenzenAmLift(p, einordnen(p, karte), karte);
   r.ort = ort(p, karte, fahrten);
   r.position = r.ort.trasse || [l.lon, l.lat];
   if (mitKarte) { r.spur = spurteile(p, fahrten); r.zeit = l.t; r.liste = fahrtenliste(p, fahrten, karte); }

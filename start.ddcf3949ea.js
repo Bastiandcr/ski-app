@@ -1,4 +1,4 @@
-const DATEIEN = {"app": "app.26ce026e02.js", "huelle": "huelle.90966301d3.js", "rechner": "rechner.62e32294f3.js", "berg": "berg.6683bf53cf.json", "pisten": "pisten.f3372925e5.json", "netz": "netz.3f3d27d28f.json", "stand": "9687a25ef2", "groesse": {"berg.6683bf53cf.json": 12416328, "pisten.f3372925e5.json": 743096, "netz.3f3d27d28f.json": 92121}};
+const DATEIEN = {"app": "app.7b80791aa6.js", "huelle": "huelle.90966301d3.js", "rechner": "rechner.d339a0c023.js", "berg": "berg.6683bf53cf.json", "pisten": "pisten.9bbbeb86ab.json", "netz": "netz.3f3d27d28f.json", "stand": "7df354cace", "groesse": {"berg.6683bf53cf.json": 12416328, "pisten.9bbbeb86ab.json": 749590, "netz.3f3d27d28f.json": 92121}};
 // Startseite: erst installieren, dann Karte und Pisten einmal laden, danach läuft alles ohne Netz.
 (() => {
 const NATIV = !!window.NATIV, $ = i => document.getElementById(i), alsApp = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches, apfel = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
