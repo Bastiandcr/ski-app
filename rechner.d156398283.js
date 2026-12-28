@@ -283,6 +283,20 @@ function grenzenAmLift(p, fahrten, karte) {
 function aufStrasse(p, a, b, karte) {
   let n = 0, z = 0, letzte = -1e15; for (let i = a; i <= b; i++) { if (p[i].t - letzte < 5000) continue; letzte = p[i].t; n++; if (umkreis(karte.strasse, p[i].x, p[i].y, 30).size) z++; } return n ? z / n : 0;
 }
+// Lifte direkt hintereinander sind ein einziger Anstieg. Zerlegt ihn in die einzelnen Fahrten, je Trasse eine.
+function liftkette(p, a, b, karte) {
+  const je = new Map(); let letzte = -1e15;
+  for (let i = a; i <= b; i++) {
+    if (p[i].t - letzte < 5000 || (p[i].v !== null && p[i].v < 0.7)) continue; letzte = p[i].t;
+    for (const [f, e] of umkreis(karte, p[i].x, p[i].y, 35, "lift")) if (e.d <= 35) { if (!je.has(f)) je.set(f, []); je.get(f).push(i); }
+  }
+  for (const [f, l] of [...je].sort((x, y) => y[1].length - x[1].length)) {
+    const von = l[0], bis = l[l.length - 1]; if (l.length < 4 || p[bis].h - p[von].h < SCHWELLE || Math.hypot(p[bis].x - p[von].x, p[bis].y - p[von].y) < 100) continue;
+    const k = naehe(p, von, bis, karte); if (k.lift !== f || k.liftAnteil < 0.6) continue;
+    return [...(von > a ? liftkette(p, a, von, karte) : []), { a: von, b: bis, lift: f }, ...(bis < b ? liftkette(p, bis, b, karte) : [])];
+  }
+  return [];
+}
 const SEILBAHN = ["gondola", "cable_car", "chair_lift", "mixed_lift", "funicular"];
 function einordnen(p, karte) {
   const fahrten = []; let nachLift = false;
@@ -294,7 +308,11 @@ function einordnen(p, karte) {
     if (s.dh > 0) {
       const lift = k.liftAnteil >= 0.6 || (!strasse && gerade && k.bergAnteil < 0.2 && s.dh / dauer >= 0.4);
       if (lift) { fahrten.push({ art: "lift", a: s.a, b: s.b, lift: k.lift }); nachLift = true; }
-      else fahrten.push({ art: "aufstieg", a: s.a, b: s.b, dh: s.dh });
+      else {
+        const kette = liftkette(p, s.a, s.b, karte);
+        if (kette.length) { kette[0].a = s.a; kette[kette.length - 1].b = s.b; for (const q of kette) fahrten.push({ art: "lift", a: q.a, b: q.b, lift: q.lift }); nachLift = true; }
+        else fahrten.push({ art: "aufstieg", a: s.a, b: s.b, dh: s.dh });
+      }
       continue;
     }
     // Talwärts im Lift: genau auf der Trasse und nie schneller als ein Lift. Sonst ist es jemand auf Skiern daneben.

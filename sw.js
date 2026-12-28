@@ -1,5 +1,5 @@
 // Hält die App im Speicher, damit sie am Berg ohne Netz läuft.
-const STAND = "fa430bcad7", CACHE = "ski-" + STAND, LISTE = ["./", "start.0dba0eaa9d.js", "app.a536026671.js", "huelle.90966301d3.js", "rechner.d339a0c023.js", "netz.11b0083ecd.json", "pisten.9bbbeb86ab.json", "berg.6683bf53cf.json", "app.webmanifest", "symbol-180.png", "symbol-192.png"];
+const STAND = "fccf89b0c0", CACHE = "ski-" + STAND, LISTE = ["./", "start.94e514463e.js", "app.a536026671.js", "huelle.90966301d3.js", "rechner.d156398283.js", "netz.11b0083ecd.json", "pisten.9bbbeb86ab.json", "berg.6683bf53cf.json", "app.webmanifest", "symbol-180.png", "symbol-192.png"];
 self.addEventListener("install", e => e.waitUntil((async () => { const c = await caches.open(CACHE); for (const n of LISTE) if (!(await c.match(n))) { const alt = n !== "./" && await caches.match(n); if (alt) await c.put(n, alt); else await c.add(new Request(n, { cache: "reload" })); } await self.skipWaiting(); })()));
 self.addEventListener("activate", e => e.waitUntil((async () => { for (const k of await caches.keys()) if (k.startsWith("ski-") && k !== CACHE) await caches.delete(k); await self.clients.claim(); })()));
 self.addEventListener("fetch", e => {
