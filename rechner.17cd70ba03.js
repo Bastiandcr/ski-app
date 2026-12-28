@@ -352,6 +352,14 @@ function gebietsname(f, lon) {
   return f.gebiet + ", " + (lon < 11.972 ? "Zell" : lon < 12.06 ? "Gerlos" : "Königsleiten");
 }
 
+// Wer seit mindestens einer Minute an einer Hütte steht oder sitzt, ist bei der Hütte und nicht auf der Piste daneben.
+function anHuette(p, huetten) {
+  const l = p[p.length - 1], spur = p.filter(q => l.t - q.t <= 120000); if (!huetten || !huetten.length || l.t - spur[0].t < 60000 && !(p.length > spur.length && Math.hypot(p[p.length - spur.length - 1].x - l.x, p[p.length - spur.length - 1].y - l.y) < 40)) return null;
+  const m = a => a.sort((x, y) => x - y)[a.length >> 1], x = m(spur.map(q => q.x)), y = m(spur.map(q => q.y)), da = q => Math.hypot(q.x - x, q.y - y) < 40;
+  if (!da(l) || spur.filter(da).length < spur.length * .8) return null;
+  let b = null; for (const [n, lon, lat] of huetten) { const [hx, hy] = xy(lon / 1e5, lat / 1e5), d = Math.hypot(hx - x, hy - y); if (d <= 80 && (!b || d < b.d)) b = { n, d }; } return b && b.n;
+}
+
 function ort(p, karte, fahrten) {
   const l = p[p.length - 1], r = { text: "keine bekannte Piste", gebiet: null };
   let nah = null;
@@ -368,6 +376,8 @@ function ort(p, karte, fahrten) {
       r.trasse = [LON0 + (s.a[0] + u * dx) / GRAD / COS0, (s.a[1] + u * dy) / GRAD]; // im Lift ist der Ort genau bekannt: am Seil
       return r; }
   }
+
+  const huette = anHuette(p, karte.huetten); if (huette) { r.text = "bei " + huette; r.huette = huette; return r; }
 
   // Die letzten 20 Sekunden stimmen ab: Abstand plus Strafe, wenn die Richtung nicht passt.
   const spur = p.filter(q => l.t - q.t <= 20000), punkte = new Map();
@@ -479,7 +489,7 @@ function auswerten(texte, daten, jetzt, tzMin, mitKarte) {
   haltePosition(p); nutzeBarometer(p); glaetteHoehe(p); rechneTempo(p);
   if (l.alt !== null) r.hoehe = Math.round(l.alt);
   if (!r.veraltet) r.tempo = l.v === null || l.vh === null ? null : Math.round(l.vh * 3.6);
-  const karte = baueKarte(daten); if (daten.strasse) karte.strasse = baueStrasse(daten.strasse); const fahrten = grenzenAmLift(p, einordnen(p, karte), karte);
+  const karte = baueKarte(daten); karte.huetten = daten.huetten; if (daten.strasse) karte.strasse = baueStrasse(daten.strasse); const fahrten = grenzenAmLift(p, einordnen(p, karte), karte);
   r.ort = ort(p, karte, fahrten);
   r.position = r.ort.trasse || [l.lon, l.lat];
   if (mitKarte) { r.spur = spurteile(p, fahrten); r.zeit = l.t; r.liste = fahrtenliste(p, fahrten, karte); }
