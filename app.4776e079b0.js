@@ -251,7 +251,7 @@ const freiOben = () => $("oben").getBoundingClientRect().bottom;
 const alles = sofort => { folgen = false; const [x0, y0, x1, y1] = arena, x = (x0 + x1) / 2, y = (y0 + y1) / 2, a = B < H ? 1.02 : 0, d = B < H ? 27000 : 21000; if (sofort === true) { zx = x; zy = y; dist = d; az = a; kamera(true); zeichne(); } else flieg(x, y, d, a); };
 const zuMir = (neu, sofort) => { if (!ich) return alles(sofort); folgen = true; if (sofort) { zx = ich[0]; zy = ich[1]; dist = 3600; az = 0; kamera(true); zeichne(); } else flieg(ich[0], ich[1], neu === true ? dist : 2600, neu === true ? az : 0); };
 // Wird vom Skript aufgerufen, sobald Overland neue Punkte geschrieben hat oder das iPhone eine frische Position kennt.
-function neu(n) { rAlle = n; r = gezaehlt(); genauer = null; standort(); folgeRoute(); kopf(); werte(); steuer(); $("ich").style.display = ich ? "" : "none"; folgen ? zuMir(true) : zeichne(); }
+function neu(n) { rAlle = n; r = gezaehlt(); genauer = null; standort(); merkeTempo(); folgeRoute(); kopf(); werte(); steuer(); { const d = $("dauer"), s = $("temposatz"); if (d && route) d.textContent = dauerText(route); if (s) s.textContent = tempoSatz(); } $("ich").style.display = ich ? "" : "none"; folgen ? zuMir(true) : zeichne(); }
 function position(lon, lat, m) { genauigkeit = m; genauer = [lon, lat]; ich = M(lon, lat); if (r.ohne) kopf(); folgeRoute(); $("ich").style.display = ""; folgen ? zuMir(true) : zeichne(); }
 
 // ---------- Routenplaner ----------
@@ -263,7 +263,7 @@ const istPiste = e => e.f !== "lift" && e.f !== "schlepp" && e.f !== "weg";
 
 function baueNetz(n) {
   const k = n.k.map(q => ({ x: q[0] * RKX, y: q[1] * RKY, z: q[2], lon: q[0] / 1e5, lat: q[1] / 1e5 })), kanten = [], aus = k.map(() => []);
-  const neu = e => { e.i = kanten.length; kanten.push(e); aus[e.a].push(e); };
+  const neu = e => { e.i = kanten.length; e.g = e.v = e.s; kanten.push(e); aus[e.a].push(e); };
   for (const [a, b, f, nr, m, dz, beide, c] of n.e) {
     const p = []; let x = 0, y = 0; for (let i = 0; i < c.length; i += 2) { x += c[i]; y += c[i + 1]; p.push([x, y]); }
     const lift = f === "lift" || f === "schlepp", s = lift ? m / (f === "schlepp" ? 3 : 5) + 210 : m / (RTEMPO[f] || 5);
@@ -273,6 +273,11 @@ function baueNetz(n) {
   return { k, kanten, aus, b: n.b || {}, act: (n.a || []).map(([name, typ, x, y, platz, wo, etwa, hinweis]) => ({ art: "action", n: name, typ, x: x * RKX, y: y * RKY, lon: x / 1e5, lat: y / 1e5, platz, wo, etwa: !!etwa, hinweis })), h: (n.h || []).map(([name, x, y, z]) => ({ art: "huette", n: name, x: x * RKX, y: y * RKY, z, lon: x / 1e5, lat: y / 1e5, wo: x < 1197200 ? "Zell" : x < 1206000 ? "Gerlos" : "Königsleiten" })) };
 }
 // Schlepplifte und Talfahrten nur, wenn es nicht anders geht. Skirouten kommen nie von allein vor.
+// Tempo des Tages: Der Planer rechnet Pisten mit deinem Schnitt von heute. Für Liftschluss und Heimweg gilt nie mehr als das vorsichtige Grundtempo.
+const GRUNDTEMPO = 18, tempoFaktor = kmh => kmh ? Math.max(.6, Math.min(2.5, kmh / GRUNDTEMPO)) : 1;
+const tagesschnitt = (r, letzter) => r && r.schnitt > 0 && r.km >= 2 ? r.schnitt : letzter > 0 ? letzter : null; // letzter: eigener Schnitt vom letzten Skitag, für die ersten 2 km
+function setzeTempo(netz, kmh) { const f = tempoFaktor(kmh); if (netz.tempo !== f) { netz.tempo = f; for (const e of netz.kanten) if (istPiste(e)) { e.s = e.g / f; e.v = e.g / Math.min(1, f); } } return netz; }
+const dauer = (route, kmh) => route.grund === undefined ? route.min : Math.max(1, Math.round((route.fest + route.grund / tempoFaktor(kmh)) / 60));
 const kosten = (e, o) => o.nie && o.nie(e) ? Infinity : e.s + (e.f === "schlepp" ? (o.schlepp ? 0 : 5400) : 0) + (e.ab ? (o.wenigSchwarz ? 200 : 1500) : 0) + (e.f === "skiroute" ? 7200 : 0) + (e.f === "schwarz" && o.ohneSchwarz ? 3600 : 0)  + (e.f === "schwarz" && o.wenigSchwarz ? 700 : 0) + (e.f === "rot" && o.leicht ? e.m / 4 : 0);
 function wege(netz, start, o) { // Dijkstra von einem oder mehreren Startknoten
   const d = new Float64Array(netz.k.length).fill(Infinity), von = new Array(netz.k.length).fill(null), h = [];
@@ -303,20 +308,21 @@ function startpunkte(netz, lon, lat, imLift) {
 function schritte(folge, ziel) {
   const r = [];
   for (const e of folge) {
-    if (e.f === "weg") { if (r.length) r[r.length - 1].s += e.s; continue; }
+    if (e.f === "weg") { if (r.length) { r[r.length - 1].s += e.s; r[r.length - 1].v += e.v; } continue; }
     const l = r[r.length - 1], art = istPiste(e) ? "piste" : "lift";
-    if (l && l.art === art && l.n === e.n && l.ab === e.ab && (art === "lift" ? false : e.n || l.f === e.f)) { l.m += e.m; l.hm += Math.max(0, e.dz); l.s += e.s; l.je[e.f] = (l.je[e.f] || 0) + e.m; l.p.push(e.p); l.e.push(e.i); }
-    else r.push({ art, n: e.n, f: e.f, m: e.m, hm: Math.max(0, e.dz), s: e.s, ab: e.ab, je: { [e.f]: e.m }, p: [e.p], e: [e.i] });
+    if (l && l.art === art && l.n === e.n && l.ab === e.ab && (art === "lift" ? false : e.n || l.f === e.f)) { l.m += e.m; l.hm += Math.max(0, e.dz); l.s += e.s; l.v += e.v; l.je[e.f] = (l.je[e.f] || 0) + e.m; l.p.push(e.p); l.e.push(e.i); }
+    else r.push({ art, n: e.n, f: e.f, m: e.m, hm: Math.max(0, e.dz), s: e.s, v: e.v, ab: e.ab, je: { [e.f]: e.m }, p: [e.p], e: [e.i] });
   }
   for (const q of r) if (q.art === "piste") q.f = q.je.schwarz ? "schwarz" : q.je.skiroute ? "skiroute" : q.je.rot ? "rot" : q.je.blau ? "blau" : "unbekannt"; // die schwerste Farbe zählt
   // Ganz kurze Stücke sind nur Übergänge
   const laenger = (q, x) => x && x.art === "piste" && x.m > q.m, k = r.filter((q, i) => q.art === "lift" || q.n === ziel || q.m >= 130 || r.length === 1 || !laenger(q, r[i - 1]) && !laenger(q, r[i + 1]) && q.n); const o = [];
-  for (const q of k) { const l = o[o.length - 1]; if (l && l.art === "piste" && q.art === "piste" && l.n && l.n === q.n) { l.m += q.m; l.hm += q.hm; l.s += q.s; l.p.push(...q.p); l.e.push(...q.e); if (["blau", "rot", "schwarz"].indexOf(q.f) > ["blau", "rot", "schwarz"].indexOf(l.f)) l.f = q.f; } else o.push(q); }
+  for (const q of k) { const l = o[o.length - 1]; if (l && l.art === "piste" && q.art === "piste" && l.n && l.n === q.n) { l.m += q.m; l.hm += q.hm; l.s += q.s; l.v += q.v; l.p.push(...q.p); l.e.push(...q.e); if (["blau", "rot", "schwarz"].indexOf(q.f) > ["blau", "rot", "schwarz"].indexOf(l.f)) l.f = q.f; } else o.push(q); }
   return o;
 }
+const FOLGE = new WeakMap(), merke = (r, folge) => { FOLGE.set(r, folge); return r; };
 function fasse(folge, titel, vorlauf, ziel) {
   const s = schritte(folge, ziel), pi = folge.filter(istPiste), li = folge.filter(e => e.f === "lift" || e.f === "schlepp");
-  return { titel, schritte: s, linie: folge.filter(e => e.p.length).map(e => e.p), min: Math.max(1, Math.round((folge.reduce((a, e) => a + e.s, 0) + (vorlauf || 0)) / 60)), km: pi.reduce((a, e) => a + e.m, 0) / 1000, hm: pi.reduce((a, e) => a + Math.max(0, e.dz), 0), lifte: li.length, schlepp: li.some(e => e.f === "schlepp"), talfahrt: li.some(e => e.ab), schwarz: pi.some(e => e.f === "schwarz"), schwarze: [...new Set(pi.filter(e => e.f === "schwarz").map(e => e.n || "ohne Nummer"))], skiroute: pi.some(e => e.f === "skiroute") };
+  return { titel, schritte: s, linie: folge.filter(e => e.p.length).map(e => e.p), min: Math.max(1, Math.round((folge.reduce((a, e) => a + e.s, 0) + (vorlauf || 0)) / 60)), grund: pi.reduce((a, e) => a + e.g, 0), fest: folge.reduce((a, e) => a + (istPiste(e) ? 0 : e.s), 0) + (vorlauf || 0), km: pi.reduce((a, e) => a + e.m, 0) / 1000, hm: pi.reduce((a, e) => a + Math.max(0, e.dz), 0), lifte: li.length, schlepp: li.some(e => e.f === "schlepp"), talfahrt: li.some(e => e.ab), schwarz: pi.some(e => e.f === "schwarz"), schwarze: [...new Set(pi.filter(e => e.f === "schwarz").map(e => e.n || "ohne Nummer"))], skiroute: pi.some(e => e.f === "skiroute") };
 }
 const TALORTE = { "Zell": ["Karspitzbahn I", "Rosenalmbahn 1"], "Gerlos": ["Isskogelbahn", "Dorfbahn Gerlos I"], "Königsleiten": ["Dorfbahn Königsleiten I", "Sonnwendkopfbahn"] };
 function ziele(netz) {
@@ -326,13 +332,17 @@ function ziele(netz) {
   return [...Object.keys(TALORTE).map(n => ({ art: "ort", n })), ...netz.h, ...netz.act, ...pisten, ...[...l.values()].sort((a, b) => a.n < b.n ? -1 : 1)];
 }
 const zielname = z => z.art === "piste" ? "Piste " + z.n : z.n;
+function pistenkette(netz, eigen, e) {
+  const kette = [e], da = new Set([e.i]); let l = e, g = e.m; for (;;) { const f = netz.aus[l.b].filter(q => eigen.includes(q) && !da.has(q.i) && q.dz > -4).sort((a, b) => netz.k[a.b].z - netz.k[b.b].z)[0] || netz.aus[l.b].filter(q => q.f === "weg").flatMap(q => netz.aus[q.b]).filter(q => eigen.includes(q) && !da.has(q.i) && q.dz > 0)[0]; if (!f) break; da.add(f.i); kette.push(f); g += f.m; l = f; }
+  return [kette, g];
+}
 // Start im Tal: an den Talstationen
 const startTal = (netz, n) => netz.kanten.filter(e => !e.ab && TALORTE[n].includes(e.n)).map(e => [e.a, 0]);
 // Stück einer Kante zwischen zwei Anteilen, für Hütten mitten an der Piste
 function teil(e, von, bis) {
   const p = []; let s = 0, g = 0; const l = e.p.slice(1).map((q, i) => { const w = Math.hypot((q[0] - e.p[i][0]) * RKX, (q[1] - e.p[i][1]) * RKY); g += w; return w; });
   l.forEach((w, i) => { const a = e.p[i], b = e.p[i + 1], punkt = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], u = Math.max(0, (von * g - s) / (w || 1)), v = Math.min(1, (bis * g - s) / (w || 1)); if (u <= 1 && v >= 0 && v > u) { if (!p.length) p.push(punkt(u)); p.push(punkt(v)); } s += w; });
-  const k = bis - von; return { ...e, m: Math.round(e.m * k), dz: Math.round(e.dz * k), s: e.s * k, p };
+  const k = bis - von; return { ...e, m: Math.round(e.m * k), dz: Math.round(e.dz * k), s: e.s * k, g: e.g * k, v: e.v * k, von, bis, p };
 }
 // Wer schwarze Pisten meiden will, bekommt zuerst einen Weg ganz ohne. Gibt es keinen, sagt die Route das und nennt sie.
 function planeZiel(netz, start, z, o) {
@@ -348,7 +358,7 @@ function zumZiel(netz, start, z, o) {
     // Oben anfangen: der höchste Punkt der Nummer, den man ohne großen Umweg erreicht. Danach die Piste ganz hinunter.
     const eigen = netz.kanten.filter(e => istPiste(e) && e.n === z.n && !(o && o.nie && o.nie(e)));
     for (const e of eigen) if (w.d[e.a] < Infinity) {
-      const kette = [e], da = new Set([e.i]); let l = e, g = e.m; for (;;) { const f = netz.aus[l.b].filter(q => eigen.includes(q) && !da.has(q.i) && q.dz > -4).sort((a, b) => netz.k[a.b].z - netz.k[b.b].z)[0] || netz.aus[l.b].filter(q => q.f === "weg").flatMap(q => netz.aus[q.b]).filter(q => eigen.includes(q) && !da.has(q.i) && q.dz > 0)[0]; if (!f) break; da.add(f.i); kette.push(f); g += f.m; l = f; }
+      const [kette, g] = pistenkette(netz, eigen, e);
       const wert = w.d[e.a] - g * .6; if (!best || wert < best.wert) best = { wert, folge: [...w.zu(e.a), ...kette] };
     }
   } else if (z.art === "huette" || z.art === "action") {
@@ -361,7 +371,7 @@ function zumZiel(netz, start, z, o) {
   } else for (const e of netz.kanten) if (!e.ab && !istPiste(e) && namen.includes(e.n) && w.d[e.a] < Infinity && (!best || w.d[e.a] < best.wert)) best = { wert: w.d[e.a], folge: [...w.zu(e.a), ...(z.art === "lift" ? [e] : [])] };
   if (!best) return { fehler: "Zu " + zielname(z) + " finde ich von hier keinen Weg mit Pisten und Liften." };
   const r = fasse(best.folge, "Nach " + zielname(z), 0, z.art === "piste" ? z.n : null); if (!r.schritte.length) return { fehler: "Du bist schon da.", da: true };
-  if (z.art === "action") r.ziel = z.n; return r;
+  if (z.art === "action" || z.art === "huette") r.ziel = z.n; return merke(r, best.folge);
 }
 // Runde: hängt immer wieder ein lohnendes neues Pistenstück an, solange Zeit für alle gewählten Gebiete und den Rückweg bleibt
 const GEBIETE = ["Zell", "Gerlos", "Königsleiten"], gebietVon = x => x < 1197200 ? 0 : x < 1206000 ? 1 : 2, undListe = a => a.join(", ").replace(/, ([^,]*)$/, " und $1");
@@ -369,30 +379,30 @@ function gebietAm(start, netz) { const s = start.slice().sort((a, b) => a[1] - b
 // Wie viel zweier Runden gleich ist: gezählt werden gleiche Übergänge von Schritt zu Schritt
 const gleichheit = (a, b) => { const p = q => new Set(q.slice(1).map((x, i) => q[i] + ">" + x)), x = p(a), y = p(b); let g = 0; for (const k of x) if (y.has(k)) g++; return g / Math.max(1, Math.min(x.size, y.size)); };
 const merkmal = r => r.schritte.map(q => q.n);
-function planeKombi(netz, start, stufe, minuten, zufall, verlauf, gebiete, notSchwarz) {
+function planeKombi(netz, start, stufe, minuten, zufall, verlauf, gebiete, notSchwarz, mehr) { // mehr: { enden, name, pflicht } für Zwischenziel und Endziel
   if (!start.length) return { fehler: "Du bist zu weit weg von den Pisten und Liften der Zillertal Arena." };
-  const tabu = e => e.f === "schlepp" || e.f === "skiroute" || (e.f === "schwarz" && stufe !== "schwer" && !notSchwarz), punkte = RSTUFE[stufe], o = { wenigSchwarz: notSchwarz, leicht: stufe === "leicht", nie: tabu }, zeit = minuten * 60, los = start.slice().sort((a, b) => a[1] - b[1])[0], ab = [los], runden = [];
+  const tabu = e => e.f === "schlepp" || e.f === "skiroute" || (e.f === "schwarz" && stufe !== "schwer" && !notSchwarz), punkte = RSTUFE[stufe], o = { wenigSchwarz: notSchwarz, leicht: stufe === "leicht", nie: tabu }, zeit = minuten * 60, los = start.slice().sort((a, b) => a[1] - b[1])[0], ab = [los], runden = [], enden = mehr && mehr.enden;
   const wahl = gebiete && gebiete.length ? gebiete.map(g => GEBIETE.indexOf(g)).filter(g => g >= 0) : null, ziel = wahl ? wahl.reduce((a, g) => a | 1 << g, 0) : 0;
   // Zurück heißt: zum nächsten Lift am Anfang der Runde
-  const w0 = wege(netz, ab, o); let heim = null; for (const e of netz.kanten) if (e.f === "lift" && !e.ab && w0.d[e.a] < Infinity && (!heim || w0.d[e.a] < w0.d[heim.a])) heim = e; if (!heim) return { fehler: "Von hier finde ich keinen Lift." };
+  const w0 = wege(netz, ab, o); let heim = null; for (const e of netz.kanten) if (e.f === "lift" && !e.ab && w0.d[e.a] < Infinity && (!heim || w0.d[e.a] < w0.d[heim.a])) heim = e; if (!heim && !enden) return { fehler: "Von hier finde ich keinen Lift." }; const schluss = enden || [{ a: heim.a, s: 0, rest: [] }];
   const umg = { k: netz.k, aus: netz.k.map(() => []) }; for (const e of netz.kanten) umg.aus[e.b].push({ ...e, a: e.b, b: e.a });
   const gb = netz.kanten.map(e => e.p.length ? gebietVon(e.p[e.p.length >> 1][0]) : 0), gut = e => istPiste(e) && punkte[e.f] > 0 && e.dz > 0;
   const kette = (e, da) => { const k = []; let l = e; while (l) { k.push(l); const j = l; l = netz.aus[j.b].filter(q => istPiste(q) && q.n === j.n && !tabu(q) && !(da && da.has(q.i)) && q.dz > 0 && !k.includes(q))[0]; } return k; };
   // Welche Gebiete zählt ein Stück als befahren? Mindestens 300 m passende Piste
   const besucht = k => { const m = [0, 0, 0]; for (const e of k) if (gut(e)) m[gb[e.i]] += e.m; return m.reduce((a, x, g) => x >= 300 ? a | 1 << g : a, 0); };
   // rest[S][Knoten]: kürzeste Zeit, um alle Gebiete in S noch zu befahren und zurückzukommen
-  const alle = netz.kanten.filter(gut).map(e => { const k = kette(e); return { e, k, s: k.reduce((a, q) => a + q.s, 0), b: besucht(k) }; }), rest = [];
-  for (let m = 0; m < 8; m++) { if (m & ~ziel) continue; const q = m ? alle.filter(x => x.b & m).map(x => [x.e.a, x.s + rest[m & ~x.b][x.k[x.k.length - 1].b]]).filter(x => x[1] < Infinity) : [[heim.a, 0]]; rest[m] = wege(umg, q, o).d; }
-  const namen = wahl ? undListe(GEBIETE.filter((g, i) => ziel >> i & 1)) : "", braucht = rest[ziel][los[0]] + los[1];
+  const alle = netz.kanten.filter(gut).map(e => { const k = kette(e); return { e, k, s: k.reduce((a, q) => a + q.s, 0), b: besucht(k) }; }), rest = [], pflicht = mehr && mehr.pflicht !== undefined ? mehr.pflicht : ziel;
+  for (let m = 0; m < 8; m++) { if (m & ~pflicht) continue; const q = m ? alle.filter(x => x.b & m).map(x => [x.e.a, x.s + rest[m & ~x.b][x.k[x.k.length - 1].b]]).filter(x => x[1] < Infinity) : schluss.map(q => [q.a, q.s]); rest[m] = wege(umg, q, o).d; }
+  const namen = wahl ? undListe(GEBIETE.filter((g, i) => ziel >> i & 1)) : "", braucht = rest[pflicht][los[0]] + los[1];
   // Zwischen Gebieten gibt es manchmal nur eine schwarze Verbindung. Mittel nimmt sie mit Hinweis, Leicht sagt ab.
-  if (braucht === Infinity && !notSchwarz && stufe !== "schwer") { const r = planeKombi(netz, start, stufe, minuten, zufall, verlauf, gebiete, true); if (r.braucht || !r.fehler) { if (stufe === "leicht") return { fehler: (wahl ? "In " + namen : "Von hier") + " geht es nur über eine schwarze Piste. Wähle Mittel oder andere Gebiete.", nurSchwarz: true }; r.nurSchwarz = true; return r; } }
+  if (braucht === Infinity && !notSchwarz && stufe !== "schwer") { const r = planeKombi(netz, start, stufe, minuten, zufall, verlauf, gebiete, true, mehr); if (r.braucht || !r.fehler) { if (stufe === "leicht") return { fehler: (wahl ? "In " + namen : "Von hier") + " geht es nur über eine schwarze Piste. Wähle Mittel oder andere Gebiete.", nurSchwarz: true }; r.nurSchwarz = true; return r; } }
   if (braucht === Infinity) return { fehler: (wahl ? "In " + namen : "Von hier") + " finde ich mit dieser Stufe keine Runde ohne Schlepplift. Versuche eine andere Stufe." };
   if (braucht > zeit) return { fehler: "Für " + (wahl ? namen : "diese Runde") + " brauchst du von hier mindestens etwa " + rdauer(Math.ceil(braucht / 300) * 5) + ". Wähle mehr Zeit" + (wahl && wahl.length > 1 ? " oder weniger Gebiete." : ".") , braucht: braucht / 60 };
   const speicher = new Map(), von = i => { let w = speicher.get(i); if (!w) speicher.set(i, w = wege(netz, [[i, 0]], o)); return w; };
   // Was in den letzten Vorschlägen oft vorkam, zählt weniger; je länger her, desto schwächer
   const frueher = (verlauf || []).slice(-10), oft = {}, streu = () => Math.exp((zufall() + zufall() - 1) * 1.8), beginn = Date.now(); frueher.forEach((l, i) => { for (const x of new Set(l)) oft[x] = (oft[x] || 0) + Math.pow(.75, frueher.length - 1 - i); });
-  for (let lauf = 0; lauf < 44 && (lauf < 14 || Date.now() - beginn < 350); lauf++) {
-    let ort = los[0], t = los[1], summe = 0, offen = ziel; const folge = [], da = new Set(), je = [0, 0, 0];
+  for (let lauf = 0; lauf < 44 && (lauf < (mehr ? 8 : 14) || Date.now() - beginn < (mehr ? 180 : 350)); lauf++) {
+    let ort = los[0], t = los[1], summe = 0, offen = pflicht; const folge = [], da = new Set(), je = [0, 0, 0];
     // Außerhalb der gewählten Gebiete zählt nichts, und wo du schon viel gefahren bist, zählt es weniger
     const laune = {}, mal = {}, wert = e => da.has(e.i) ? -.12 * e.m : Math.pow(.6, mal[e.i] || 0) *( e.dz <= -3 ? 0 : wahl && !wahl.includes(gb[e.i]) ? Math.min(0, punkte[e.f] || 0) * e.m : (punkte[e.f] || 0) * e.m * (wahl && wahl.length > 1 && punkte[e.f] > 0 ? 1.6 / (1 + je[gb[e.i]] / (minuten * 45 / wahl.length)) : 1));
     // Ist alles Lohnende gefahren und noch viel Zeit, dürfen Pisten ein weiteres Mal vorkommen
@@ -410,15 +420,75 @@ function planeKombi(netz, start, stufe, minuten, zufall, verlauf, gebiete, notSc
     }
     // Reicht die Zeit gerade noch für fehlende Gebiete, den kürzesten Weg dorthin nehmen
     while (offen) { const w = von(ort); let b = null; for (const x of alle) if (x.b & offen) { const c = w.d[x.e.a] + x.s + rest[offen & ~x.b][x.k[x.k.length - 1].b]; if (c < Infinity && (!b || c < b.c)) b = { c, x }; } if (!b || t + b.c > zeit + 1) break; const neu = [...w.zu(b.x.e.a), ...b.x.k]; for (const e of neu) { t += e.s; folge.push(e); da.add(e.i); } offen &= ~b.x.b; ort = folge[folge.length - 1].b; }
-    if (offen || !folge.length) continue; const z = von(ort).zu(heim.a); if (z.some(tabu)) continue; for (const e of z) if (istPiste(e)) summe += wert(e); folge.push(...z); runden.push({ summe, folge });
+    if (offen || !folge.length && !enden) continue; const wz = von(ort), aus = schluss.reduce((b, q) => { const c = wz.d[q.a] + q.s; return c < Infinity && (!b || c < b.c) ? { c, q } : b; }, null); if (!aus) continue; const z = wz.zu(aus.q.a); if (z.some(tabu)) continue; z.push(...aus.q.rest); for (const e of z) if (istPiste(e)) summe += wert(e); folge.push(...z); runden.push({ summe, folge });
   }
   // Gewinnt, was gut ist und den letzten Vorschlägen am wenigsten gleicht
   const schon = new Set((verlauf || []).map(l => l.join())), neue = runden.filter(q => !schon.has(schritte(q.folge).map(x => x.n).join())); if (neue.length) runden.splice(0, runden.length, ...neue);
   const top = Math.max(...runden.map(q => q.summe)); let best = null;
   for (const q of runden) { const m = schritte(q.folge).map(x => x.n), a = frueher.map((l, i) => gleichheit(m, l) * Math.pow(.88, frueher.length - 1 - i)), w = (top > 0 ? Math.min(.75, q.summe / top) : 0) - (a.length ? Math.max(...a) * 1.1 + a.reduce((x, y) => x + y, 0) / a.length * .7 : 0) - Math.max(0, .85 - q.folge.reduce((s, e) => s + e.s, 0) / zeit) * 1.5 + zufall() * .12; if (!best || w > best.w) best = { w, folge: q.folge }; }
   if (!best) return { fehler: "In dieser Zeit finde ich von hier keine passende Runde. Wähle mehr Zeit oder eine andere Stufe." };
-  const r = fasse(best.folge, "Runde " + stufe + (wahl ? ": " + namen : ""), los[1]); r.runde = true; r.stufe = stufe; r.minuten = minuten; r.verbindungSchwarz = !!notSchwarz && r.schwarz; r.ende = heim.n; r.gebiete = wahl ? wahl.map(g => GEBIETE[g]) : null;
-  const pi = best.folge.filter(istPiste), m = pi.reduce((a, e) => a + e.m, 0), einmal = [...new Set(pi)].reduce((a, e) => a + e.m, 0); r.mehrfach = m ? 1 - einmal / m : 0; return r;
+  const r = fasse(best.folge, "Runde " + stufe + (wahl ? ": " + namen : ""), los[1]); r.runde = true; r.stufe = stufe; r.minuten = minuten; r.verbindungSchwarz = !!notSchwarz && r.schwarz; r.ende = enden ? mehr.name : heim.n; r.gebiete = wahl ? wahl.map(g => GEBIETE[g]) : null;
+  const pi = best.folge.filter(istPiste), m = pi.reduce((a, e) => a + e.m, 0), einmal = [...new Set(pi)].reduce((a, e) => a + e.m, 0); r.mehrfach = m ? 1 - einmal / m : 0; return merke(r, best.folge);
+}
+// ---------- Zwischenziel und Endziel ----------
+// Wo man für ein Ziel ankommen kann: Knoten, Zeit ab dort und die letzten Kanten
+function enden(netz, z, nie) {
+  const r = [], n = z.art === "ort" ? TALORTE[z.n] : [z.n];
+  if (z.art === "piste") {
+    const eigen = netz.kanten.filter(e => istPiste(e) && e.n === z.n), k = eigen.map(e => [e, ...pistenkette(netz, eigen, e)]), max = Math.max(...k.map(q => q[2]));
+    for (const [e, l, g] of k) if (g >= max * .6) r.push({ a: e.a, s: l.reduce((a, q) => a + q.s, 0), rest: l });
+  } else if (z.art === "huette" || z.art === "action") {
+    for (const h of z.art === "huette" ? netz.h.filter(q => q.n === z.n) : netz.act.filter(q => z.n ? q.n === z.n : q.typ === z.typ && (!z.nur || z.nur.includes(q.n)))) for (const e of netz.kanten) if (istPiste(e)) {
+      const q = amNaechsten(e, h.x, h.y); if (q.d > 270) continue; const z0 = netz.k[e.a].z, hoch = h.z === undefined ? 0 : Math.max(0, h.z - (z0 + (netz.k[e.b].z - z0) * q.t));
+      r.push({ a: e.a, s: e.s * q.t + q.d * 3 + hoch * 40 + (nie(e) ? 3600 : 0), rest: q.t > .02 ? [teil(e, 0, q.t)] : [], n: h.n }); }
+    const top = Math.min(...r.map(q => q.s - (q.rest[0] ? q.rest[0].s : 0))); return r.filter(q => q.s - (q.rest[0] ? q.rest[0].s : 0) <= top + 240);
+  } else for (const e of netz.kanten) if (!e.ab && !istPiste(e) && n.includes(e.n)) r.push({ a: e.a, s: z.art === "lift" ? e.s : 0, rest: z.art === "lift" ? [e] : [] });
+  return r;
+}
+// Von wo es nach einem Zwischenstopp weitergeht, auch mitten auf einer Piste
+function weiterAb(netz, folge) {
+  const l = folge[folge.length - 1]; if (l.bis === undefined || l.bis > .97) return { start: [[l.b, 0]], rest: [] };
+  const e = netz.kanten[l.i], s = [[e.b, e.s * (1 - l.bis)]]; s.auf = [{ e, d: 0, t: l.bis }]; return { start: s, rest: [teil(e, l.bis, 1)] };
+}
+// Zwei Teile zu einer Route. Der Stopp bleibt als eigene Stelle in der Liste erhalten.
+function verbinde(teile, titel, vorlauf, zielnummern) {
+  const f = teile.map((l, i) => fasse(l, titel, i ? 0 : vorlauf, zielnummern[i])), r = fasse(teile.flat(), titel, vorlauf);
+  r.schritte = f.flatMap(q => q.schritte); merke(r, teile.flat()); r.bis = f[0].schritte.length; return r;
+}
+const zielkurz = z => ({ art: z.art, n: z.n, ...(z.typ ? { typ: z.typ } : {}), ...(z.nur ? { nur: z.nur } : {}) });
+const zielwort = z => z.n ? zielname(z) : { park: "Funpark", funrun: "Fun Run", movie: "SkiMovie", speed: "Speedcheck", foto: "Photopoint" }[z.typ] || "Ziel";
+const nummer = z => z && z.art === "piste" ? z.n : null;
+function planeUeber(netz, start, via, z, o) {
+  const a = planeZiel(netz, start, via, o); if (a.fehler && !a.da) return a; const wo = zielwort(via.n ? via : { ...via, n: a.ziel });
+  if (a.da) { const r = planeZiel(netz, start, z, o); if (!r.fehler) r.schonDort = wo; return r; }
+  const f = FOLGE.get(a), w = weiterAb(netz, f), b = planeZiel(netz, w.start, z, o); if (b.fehler && !b.da) return { fehler: "Von " + wo + " aus: " + b.fehler };
+  const g = b.da ? [] : FOLGE.get(b), l = f[f.length - 1], direkt = g[0] && g[0].i === l.i && g[0].von !== undefined && l.bis !== undefined && g[0].von >= l.bis - .001;
+  const r = verbinde([f, direkt || !g.length ? g : [...w.rest, ...g]], "Über " + wo + " nach " + zielwort(z.n ? z : { ...z, n: b.ziel }), 0, [nummer(via), nummer(z)]);
+  r.via = { ...zielkurz(via), n: via.n || a.ziel, bei: r.bis }; if (b.ziel) r.ziel = b.ziel; if (a.verbindungSchwarz || b.verbindungSchwarz) r.verbindungSchwarz = true; return r;
+}
+function rundeUeber(netz, start, stufe, minuten, zufall, verlauf, gebiete, via, ende) {
+  if (!start.length) return { fehler: "Du bist zu weit weg von den Pisten und Liften der Zillertal Arena." };
+  const tabu = e => e.f === "schlepp" || e.f === "skiroute" || e.f === "schwarz" && stufe !== "schwer", los = start.slice().sort((a, b) => a[1] - b[1])[0], o = { leicht: stufe === "leicht", nie: tabu }, weich = { leicht: stufe === "leicht", wenigSchwarz: true }, zeit = minuten * 60;
+  const erste = (von, l) => { for (const q of [o, weich]) { const w = wege(netz, von, q); let b = null; for (const x of l) { const c = w.d[x.a] + x.s; if (c < Infinity && (!b || c < b.c)) b = { c, x }; } if (b) return b; } return null; };
+  let schluss, name; if (ende) { schluss = enden(netz, ende, tabu); name = zielwort(ende); } else { const h = erste([los], netz.kanten.filter(e => e.f === "lift" && !e.ab).map(e => ({ a: e.a, s: 0, rest: [], n: e.n }))); if (!h) return { fehler: "Von hier finde ich keinen Lift." }; schluss = [h.x]; name = h.x.n; }
+  const zuWenig = s => ({ fehler: "Dafür brauchst du von hier mindestens etwa " + rdauer(Math.ceil(s / 300) * 5) + ". Wähle mehr Zeit oder ein näheres Ziel.", braucht: s / 60 }), wahl = gebiete && gebiete.length ? gebiete.map(g => GEBIETE.indexOf(g)).filter(g => g >= 0) : [], alle = wahl.reduce((a, g) => a | 1 << g, 0);
+  // Fehlt für ein gewähltes Gebiet die Zeit, zählt das Ziel mehr. Die Runde sagt es dazu.
+  const kombi = (s, m, e, n, pflicht, v) => { let r = planeKombi(netz, s, stufe, m, zufall, v, gebiete, false, { enden: e, name: n, pflicht }); if (r.fehler && pflicht) r = planeKombi(netz, s, stufe, m, zufall, v, gebiete, false, { enden: e, name: n, pflicht: 0 }); if (r.nurSchwarz && r.fehler) r.fehler = "Mit deinen Zielen geht es nur über eine schwarze Piste. Wähle Mittel oder andere Ziele."; return r; };
+  const besucht = f => { const m = [0, 0, 0]; for (const e of f) if (istPiste(e) && e.p.length) m[gebietVon(e.p[e.p.length >> 1][0])] += e.m; return m.reduce((a, x, g) => x >= 300 ? a | 1 << g : a, 0); };
+  let r, viaName = "";
+  if (via) {
+    const l = enden(netz, via, tabu), a = erste([los], l); if (!a) return { fehler: "Zu " + zielwort(via) + " finde ich von hier keinen Weg mit Pisten und Liften." };
+    const mitte = [[a.x.rest.length ? a.x.rest[a.x.rest.length - 1].b : a.x.a, 0]], b = erste(mitte, schluss); if (!b) return { fehler: "Von " + zielwort(via) + " finde ich keinen Weg nach " + name + "." };
+    const knapp = a.c + b.c + los[1]; if (knapp > zeit) return zuWenig(knapp);
+    const eins = kombi([los], (los[1] + a.c + (zeit - knapp) * .5) / 60 + .5, l, zielwort(via), 0, verlauf); if (eins.fehler) return eins; const f = FOLGE.get(eins), s1 = f.reduce((x, e) => x + e.s, los[1]); if (!f.length) return planeRundeRest();
+    const w = weiterAb(netz, f), zwei = kombi(w.start, (zeit - s1) / 60 + .5, schluss, name, alle & ~besucht(f), [...(verlauf || []), eins.schritte.map(q => q.n)]); if (zwei.fehler) return zwei.braucht ? zuWenig(s1 + zwei.braucht * 60) : zwei;
+    const l1 = f[f.length - 1]; viaName = via.n || (l.find(q => q.rest[0] && q.rest[0].i === l1.i && q.rest[0].bis === l1.bis) || {}).n || ""; r = verbinde([f, [...w.rest, ...FOLGE.get(zwei)]], "", los[1], [nummer(via), nummer(ende)]); r.via = { ...zielkurz(via), n: viaName || zielwort(via), bei: r.bis }; r.verbindungSchwarz = eins.verbindungSchwarz || zwei.verbindungSchwarz;
+  } else r = planeRundeRest();
+  function planeRundeRest() { const q = kombi([los], minuten, schluss, name, alle); if (q.fehler && q.braucht) return zuWenig(q.braucht * 60); return q; }
+  if (r.fehler) return r; const f = FOLGE.get(r), pi = f.filter(istPiste), m = pi.reduce((a, e) => a + e.m, 0), da = besucht(f); if (!f.length) return { fehler: "Du bist schon da. Wähle ein anderes Ziel.", da: true };
+  const nr = q => wahl.filter(g => !(da >> g & 1)).map(g => GEBIETE[g]); r.fehlt = nr(); r.titel = "Runde " + stufe + (r.via ? " über " + r.via.n : "") + (ende ? " nach " + zielwort(ende) : ""); r.runde = true; r.stufe = stufe; r.minuten = minuten; r.ende = name; r.gebiete = wahl.length ? wahl.map(g => GEBIETE[g]) : null;
+  r.mehrfach = m ? 1 - [...new Set(pi.map(e => e.i))].reduce((a, i) => a + netz.kanten[i].m, 0) / m : 0; r.wunsch = { via: via ? zielkurz(via) : null, ende: ende ? zielkurz(ende) : null };
+  if (ende && (ende.art === "huette" || ende.art === "action")) { const l1 = f[f.length - 1], q = schluss.find(q => q.rest[0] && q.rest[0].i === l1.i && q.rest[0].bis === l1.bis); r.ziel = ende.n || q && q.n || ""; } return r;
 }
 // ---------- Liftschluss: feste Zeiten, vorsichtig angenommen. Die App weiß nicht, wann heute wirklich Schluss ist ----------
 // Stand 26.12.2026, zillertalarena.com, Winter 2026/27: Zell ab 8:00, Gerlos ab 8:30, Königsleiten und Hochkrimml ab 9:00
@@ -443,20 +513,20 @@ function liftzeit(l, jetzt) {
 const zeitFuer = name => LIFTZEITEN.find(l => l.m.test(name)) || null;
 const letzteFahrt = q => q.ab && /^Rosenalmbahn/.test(q.n) ? 990 : q.n === "Karspitzbahn I" ? 930 : 960; // Letzte Bergfahrt 16:00, nur Karspitzbahn 1. Sektion 15:30. Für Königsleiten nennt die Seite nur Betrieb bis 16:00. Talwärts fährt die Rosenalmbahn bis 16:30. Isskogelbahn: zillertalarena.com nennt 16:30, zillertal.at 16:00, deshalb vorsichtig 16:00
 function liftschluss(route, jetzt) {
-  const m = minuteAm(jetzt), auf = oeffnet(route), s = route.schritte.slice(route.bei || 0); let t = Math.max(m, auf), eng = null; if (route.fertig) return null;
+  const m = minuteAm(jetzt), auf = oeffnet(route), s = route.schritte.slice(route.bei || 0); let t = Math.max(m, auf), echt = t, eng = null; if (route.fertig) return null;
   const lifte = s.filter((q, i) => q.art === "lift" && !(i === 0 && route.sitzt)); if (lifte.length && lifte.every(q => letzteFahrt(q) <= m)) return { art: "zu", text: "Zu spät für heute: Nach Fahrplan fahren die Lifte dieser Route nicht mehr. Für morgen bitte morgen neu planen." };
   for (const q of s) {
     if (lifte.includes(q)) { const l = letzteFahrt(q), an = t + 3.5; // kurz anstehen
       if (an > l) return { art: "spaet", text: "Zu spät: " + vonSchritt(q) + " erreichst du erst gegen " + uhr(t) + " Uhr. Die App rechnet dort mit der letzten Fahrt um " + uhr(l) + " Uhr." };
       if (l - an < 20 && (!eng || l - an < eng.r)) eng = { r: l - an, q, t, l }; }
-    t += q.s / 60;
+    t += (q.v || q.s) / 60; echt += q.s / 60;
   }
-  const ende = Math.round(t); if (eng) return { art: "knapp", ende, text: "Knapp: " + vonSchritt(eng.q) + " erreichst du gegen " + uhr(eng.t) + " Uhr, die App rechnet dort mit der letzten Fahrt um " + uhr(eng.l) + " Uhr. Für Pausen bleibt kaum Zeit, plane lieber kürzer." };
+  const ende = Math.round(echt); if (eng) return { art: "knapp", ende, text: "Knapp: " + vonSchritt(eng.q) + " erreichst du gegen " + uhr(eng.t) + " Uhr, die App rechnet dort mit der letzten Fahrt um " + uhr(eng.l) + " Uhr. Für Pausen bleibt kaum Zeit, plane lieber kürzer." };
   return { art: m < auf ? "frueh" : "gut", ende, text: (m < auf ? "Gerechnet mit Start um " + uhr(auf) + " Uhr. " : "") + "Ohne Pausen fertig gegen " + uhr(ende) + " Uhr." };
 }
 // Späteste Abfahrt, damit jeder Lift der Route nach Fahrplan noch fährt, in Minuten seit Mitternacht. null = kein Lift nötig
 function spaetestens(route) {
-  let t = 0, m = null; route.schritte.slice(route.bei || 0).forEach((q, i) => { if (q.art === "lift" && !(i === 0 && route.sitzt)) { const x = letzteFahrt(q) - 3.5 - t; m = m === null ? x : Math.min(m, x); } t += q.s / 60; }); return m === null ? null : Math.floor(m);
+  let t = 0, m = null; route.schritte.slice(route.bei || 0).forEach((q, i) => { if (q.art === "lift" && !(i === 0 && route.sitzt)) { const x = letzteFahrt(q) - 3.5 - t; m = m === null ? x : Math.min(m, x); } t += (q.v || q.s) / 60; }); return m === null ? null : Math.floor(m);
 }
 const heimName = n => n === "Isskogelbahn" ? "Gmünd" : n === "Dorfbahn Gerlos I" ? "Gmünd (über Dorfbahn)" : n;
 const HEIM = ["Isskogelbahn", "Dorfbahn Gerlos I", "Karspitzbahn I", "Rosenalmbahn 1", "Dorfbahn Königsleiten I", "Sonnwendkopfbahn"], RESERVE = 30;
@@ -511,14 +581,14 @@ function schafftSatz(route, jetzt) {
   return (s.art === "knapp" ? "Es wird knapp. " : "Ja, nach Fahrplan. ") + "Ohne Pausen bist du gegen " + uhr(s.ende) + " Uhr dort. " + losSatz(route, jetzt);
 }
 // Runde mit Blick auf die Uhr: reicht es nicht bis zu den letzten Liften, wird sie kürzer
-function planeRunde(netz, start, stufe, minuten, zufall, verlauf, gebiete, jetzt) {
-  const mache = m => planeKombi(netz, start, stufe, m, zufall, verlauf, gebiete), spaet = r => (liftschluss(r, jetzt) || {}).art === "spaet"; let r = mache(minuten); if (r.fehler) return r;
+function planeRunde(netz, start, stufe, minuten, zufall, verlauf, gebiete, jetzt, via, ende) {
+  const mache = m => via || ende ? rundeUeber(netz, start, stufe, m, zufall, verlauf, gebiete, via, ende) : planeKombi(netz, start, stufe, m, zufall, verlauf, gebiete), spaet = r => (liftschluss(r, jetzt) || {}).art === "spaet"; let r = mache(minuten); if (r.fehler) return r;
   if (spaet(r)) { let m = Math.min(minuten - 10, 975 - Math.max(minuteAm(jetzt), 480)); for (let i = 0; i < 5 && m >= 20; i++, m -= 15) { const k = mache(m); if (k.fehler) break; if (!spaet(k)) { r = k; r.minuten = minuten; r.gekuerzt = true; break; } } }
-  if (!r.gekuerzt) { r.kurz = r.min < minuten * .8; if ((r.kurz || r.mehrfach > .4) && gebiete && gebiete.length) r.mehr = GEBIETE.filter(g => { if (gebiete.includes(g)) return false; const q = planeKombi(netz, start, stufe, 1, zufall, verlauf, [...gebiete, g]); return q.braucht && !q.nurSchwarz && q.braucht <= minuten; }); }
+  if (!r.gekuerzt) { r.kurz = r.min < minuten * .8; if (!via && !ende && (r.kurz || r.mehrfach > .4) && gebiete && gebiete.length) r.mehr = GEBIETE.filter(g => { if (gebiete.includes(g)) return false; const q = planeKombi(netz, start, stufe, 1, zufall, verlauf, [...gebiete, g]); return q.braucht && !q.nurSchwarz && q.braucht <= minuten; }); }
   return r;
 }
 // Warum die Runde anders ist als gewünscht
-const abweichung = r => !r.runde ? "" : r.gekuerzt ? "Kürzer als gewünscht (" + rdauer(r.minuten) + "), damit du die letzten Lifte erreichst." : r.kurz ? "Nur etwa " + rdauer(r.min) + " statt " + rdauer(r.minuten) + ": Mit dieser Stufe gibt es hier nicht mehr passende Pisten." : r.mehrfach > .4 ? "Damit " + rdauer(r.minuten) + " zusammenkommen, fährst du mehrere Pisten öfter. So viele passende Pisten gibt es hier nicht." : "";
+const abweichung = r => !r.runde ? "" : r.fehlt && r.fehlt.length ? undListe(r.fehlt) + (r.fehlt.length > 1 ? " passen" : " passt") + " mit deinen Zielen nicht in diese Zeit." : r.gekuerzt ? "Kürzer als gewünscht (" + rdauer(r.minuten) + "), damit du die letzten Lifte erreichst." : r.kurz ? "Nur etwa " + rdauer(r.min) + " statt " + rdauer(r.minuten) + ": Mit dieser Stufe gibt es hier nicht mehr passende Pisten." : r.mehrfach > .4 ? "Damit " + rdauer(r.minuten) + " zusammenkommen, fährst du mehrere Pisten öfter. So viele passende Pisten gibt es hier nicht." : "";
 const schwarzSatz = r => r.schwarze && r.schwarze.length ? (r.schwarze.length > 1 ? "Schwarze Pisten: " : "Schwarze Piste: ") + undListe(r.schwarze) : "";
 // Welche Ziele hängen mit dem Start zusammen? Der Gerlosstein ist zum Beispiel ein eigener Berg.
 function erreichbar(netz, start) { const w = wege(netz, start, {}), r = new Set(); for (const e of netz.kanten) if (w.d[e.a] < Infinity) r.add(istPiste(e) ? "piste" + e.n : "lift" + e.n); return r; }
@@ -565,12 +635,15 @@ function routenSatz(q, jetzt) {
   if (q.heim && jetzt) { if (q.ersatz) h.unshift(ohnePunkt(q.ersatz)); h.push(ohnePunkt(losSatz(q, jetzt)), ohnePunkt(busSatz(q, jetzt))); } const hh = h.filter(Boolean);
   return q.titel + (q.ab ? " ab " + q.ab : "") + ", etwa " + rdauer(q.min) + " ohne Pausen, " + (q.lifte === 1 ? "ein Lift" : q.lifte + " Lifte") + ". " + (s.length > 6 ? "Zuerst " + s.slice(0, 4).join(", dann ") + ". Die Aktionstaste sagt dir unterwegs den nächsten Schritt" : s.join(", dann ")) + ". " + hh.map(x => x + ". ").join("") + PRUEFEN;
 }
-return { heimName, LIFTZEITEN, liftzeit, zeitFuer, baueNetz, startpunkte, startTal, planeZiel, planeKombi, planeRunde, liftschluss, spaetestens, planeHeimweg, losSatz, schafftSatz, busSatz, busZeiten, inGerlos, BUS, HEIM, abweichung, schwarzSatz, erreichbar, merkmal, gleichheit, gebietAm, GEBIETE, ziele, zielname, verstehe, fortschritt, naechsterSatz, routenSatz, vonSchritt, gleichText };
+return { planeUeber, setzeTempo, tagesschnitt, dauer, GRUNDTEMPO, zielwort, heimName, LIFTZEITEN, liftzeit, zeitFuer, baueNetz, startpunkte, startTal, planeZiel, planeKombi, planeRunde, liftschluss, spaetestens, planeHeimweg, losSatz, schafftSatz, busSatz, busZeiten, inGerlos, BUS, HEIM, abweichung, schwarzSatz, erreichbar, merkmal, gleichheit, gebietAm, GEBIETE, ziele, zielname, verstehe, fortschritt, naechsterSatz, routenSatz, vonSchritt, gleichText };
 
 })(), netz = Route.baueNetz(D.n), alleZiele = Route.ziele(netz); const MERK = "ski-vorschau-route", heuteTag = () => new Date().toDateString(), gemerkt = () => { try { const s = JSON.parse(localStorage.getItem(MERK)); return s && s.tag === heuteTag() ? s.route : null; } catch (e) { return null; } }; let route = D.z || (D.vorschau ? gemerkt() : null) || null, routeNeu = false, gewaehlt = null;
 let RAND = "#ffffff", RANDF = [1, 1, 1]; // Farbe, die die gewählte Route umrandet
 let verlauf = D.v || []; // die letzten Runden, auch von früheren Tagen, damit Vorschläge sich abwechseln
-const plan = { zeiten: false, frage: null, nurEins: false, art: "ziel", stufe: "mittel", min: 120, ab: "", ohneSchwarz: false, suche: "", fehler: "", gebiete: null };
+const plan = { zeiten: false, frage: null, nurEins: false, art: "ziel", stufe: "mittel", min: 120, ab: "", ohneSchwarz: false, suche: "", fehler: "", gebiete: null, waehlt: "", via: null, viaR: null, endeR: null }; // waehlt: welches Feld gerade ein Ziel bekommt
+const tempoHeute = () => Route.tagesschnitt(r, kreis.tempo), tempoSatz = () => { const v = tempoHeute(); return Route.tagesschnitt(r) ? "Gerechnet mit deinem Schnitt von heute, " + v + " km/h. Halte sind nicht dabei." : "Gerechnet mit " + (v ? "deinem letzten Schnitt, " + v : Route.GRUNDTEMPO) + " km/h. Ab 2 km Piste nimmt die App deinen Schnitt von heute."; };
+const merkeTempo = () => { const v = Route.tagesschnitt(r); if (v && v !== kreis.tempo) { kreis.tempo = v; merkeKreis(); } }; // bleibt nur auf diesem Handy
+const dauerText = n => { const m = Route.dauer(n, n.heim ? null : tempoHeute()); return "≈ " + (m < 60 ? m + " min" : komma(m / 60, 1) + " h"); };
 const imLift = () => !!(r.ort && /^im Lift/.test(r.ort.text)), hier = () => genauer || r.position, hierStart = () => { const p = hier(); return p ? Route.startpunkte(netz, p[0], p[1], imLift()) : []; };
 const LIFTFARBE = [.06, .07, .09]; let stationen = []; const seilteile = [];
 const seilZu = a => { const d = (o, e) => Math.hypot(o[0] - e[0], o[1] - e[1]), e = a[a.length - 1]; let w = 160, z = null; for (const s of seilteile) { const n = Math.min(d(s.a, a[0]) + d(s.b, e), d(s.b, a[0]) + d(s.a, e)); if (n < w) { w = n; z = s; } } return z ? z.teile : [a]; };
@@ -597,7 +670,7 @@ function eigeneSchilder() {
   for (let i = schilder.length; i--;) if (schilder[i].eigen) schilder.splice(i, 1); if (!route) return;
   for (const s of naechste()) if (s.art === "piste" && s.n && !schilder.some(q => q.a === "nr" && q.u === s.f && anSchritt(q, s))) { const l = fuelle(s.p.reduce((a, b) => b.length > a.length ? b : a).map(([x, y]) => M(x / 1e5, y / 1e5)), 16), [x, y] = l[l.length >> 1]; schilder.push({ a: "nr", t: s.n, u: s.f, x, y, z: HO(x, y) + 3, g: 1, nah: 0, fern: 1e5, weite: 3, eigen: true, i: schilder.length, d: 0 }); }
 }
-function ordne() { eigeneSchilder(); const n = new Set(route ? naechste().map(q => (q.art === "piste" ? "nr" : "lift") + q.n) : []), z = route && route.ziel ? "huette" + route.ziel : ""; for (const q of schilder) { if (q.a === "action") { const a = route && q.l.find(a => a.n === route.ziel); q.weg = !!a; q.u = a ? "ziel" : ""; q.aus = null; [q.x, q.y] = a ? M(a.lon, a.lat) : q.o; q.z = HO(q.x, q.y) + 3; q.tafel = q.mark = false; continue; } q.aus = null; q.weg = n.has(q.a + q.t) && (q.a !== "nr" || amWeg(q)) || q.a + q.t === z || (q.mark = q.a === "lift" && !!markiert && markiert.m.test(q.t)); q.tafel = q.mark || q.a === "lift" && q.weg; if (q.a === "huette") q.u = q.weg ? "ziel" : ""; } schilder.sort((a, b) => (b.u === "ziel") - (a.u === "ziel") || b.weg - a.weg || a.i - b.i); }
+function ordne() { eigeneSchilder(); const n = new Set(route ? naechste().map(q => (q.art === "piste" ? "nr" : "lift") + q.n) : []), zs = route ? [route.ziel, route.via && route.via.n].filter(Boolean) : []; for (const q of schilder) { if (q.a === "action") { const a = route && (q.l.find(a => a.n === route.ziel) || q.l.find(a => zs.includes(a.n))); q.weg = !!a; q.u = a ? "ziel" : ""; q.aus = null; [q.x, q.y] = a ? M(a.lon, a.lat) : q.o; q.z = HO(q.x, q.y) + 3; q.tafel = q.mark = false; continue; } q.aus = null; q.weg = n.has(q.a + q.t) && (q.a !== "nr" || amWeg(q)) || q.a === "huette" && zs.includes(q.t) || (q.mark = q.a === "lift" && !!markiert && markiert.m.test(q.t)); q.tafel = q.mark || q.a === "lift" && q.weg; if (q.a === "huette") q.u = q.weg ? "ziel" : ""; } schilder.sort((a, b) => (b.u === "ziel") - (a.u === "ziel") || b.weg - a.weg || a.i - b.i); }
 const merkeHier = () => { if (D.vorschau) try { localStorage.setItem(MERK, JSON.stringify({ tag: heuteTag(), route })); } catch (e) {} };
 function setzeRoute(n) { route = n; busAn = ""; etappe = null; markiert = null; markband(); plan.frage = null; merkeHier(); ordne(); routeNeu = true; routenband(); weiter(); maleplan(); zeichne(); }
 // Die Hülle fragt regelmäßig nach und merkt sich die Route für Siri und die Aktionstaste.
@@ -613,13 +686,14 @@ const knopf = (k, t, f) => { const b = el("button", k, t); b.onclick = () => { i
 const auswahl = (l, wert, f) => { const d = el("div", "wahl"); for (const [w, t, aus] of l) { const b = knopf("", t, () => f(w)); b.setAttribute("aria-pressed", w === wert); b.disabled = !!aus; d.append(b); } return d; };
 const seilbild = () => { const d = el("div"); d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7 22 3M12 5v5M6 10h12a1.500 1.500 0 0 1 1.500 1.500V17a4 4 0 0 1-4 4h-7a4 4 0 0 1-4-4v-5.500A1.500 1.500 0 0 1 6 10zM5 15.500h14"/></svg>'.replace(/500/g, "5"); return d.firstChild; };
 const huettenbild = () => { const d = el("div"); d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 12 4l10 8M5 10v10h14V10M10 20v-6h4v6"/></svg>'; return d.firstChild; };
-function zeigePlan(an, zeiten, art) { const w = art || (an ? "" : "heute"), wechsel = !!w !== voll || w && w !== reiter; if (wechsel) setzeVoll(!!w, w); planung = an; plan.zeiten = !!zeiten; plan.seite = art || ""; document.body.classList.toggle("plan", an); $("blattname").textContent = art ? { frag: "Fragen", freunde: "Freunde", liga: "Bestenliste" }[art] : zeiten ? "Liftzeiten" : an ? "Route" : "Heute"; $("datum").textContent = art ? { frag: "Antworten aus deinen Daten", freunde: "Mit einem Tipp anrufen", liga: "Tempo zählt nicht für den Platz" }[art] : an ? "Zillertal Arena" : new Date().toLocaleDateString("de", { weekday: "long", day: "numeric", month: "long" }); if (an) { if (art) $("plan").replaceChildren(); maleplan(); } if (w) seite(true, null); else if (auf) lage(0); }
+function zeigePlan(an, zeiten, art) { const w = art || (an ? "" : "heute"), wechsel = !!w !== voll || w && w !== reiter; if (wechsel) setzeVoll(!!w, w); planung = an; plan.waehlt = ""; plan.zeiten = !!zeiten; plan.seite = art || ""; document.body.classList.toggle("plan", an); $("blattname").textContent = art ? { frag: "Fragen", freunde: "Freunde", liga: "Bestenliste" }[art] : zeiten ? "Liftzeiten" : an ? "Route" : "Heute"; $("datum").textContent = art ? { frag: "Antworten aus deinen Daten", freunde: "Mit einem Tipp anrufen", liga: "Tempo zählt nicht für den Platz" }[art] : an ? "Zillertal Arena" : new Date().toLocaleDateString("de", { weekday: "long", day: "numeric", month: "long" }); if (an) { if (art) $("plan").replaceChildren(); maleplan(); } if (w) seite(true, null); else if (auf) lage(0); }
 // Ohne eigene Wahl gilt das Gebiet, in dem du startest
 const gebiete = () => plan.gebiete || [Route.gebietAm(plan.ab ? Route.startTal(netz, plan.ab) : hierStart(), netz) || "Zell"];
 function rechne(z, trotzdem) {
   busAn = ""; const heim = z && z.art === "heim" && !z.ab && hier(), start = !heim && plan.ab ? Route.startTal(netz, plan.ab) : hierStart(), o = { ohneSchwarz: plan.ohneSchwarz }; plan.fehler = ""; plan.frage = null;
-  const n = z && z.art === "heim" ? Route.planeHeimweg(netz, start, kreis.heim, Date.now()) : z ? Route.planeZiel(netz, start, z, o) : Route.planeRunde(netz, start, plan.stufe, plan.min, Math.random, verlauf, gebiete(), Date.now()); gewaehlt = null; $("plan").scrollTop = 0;
-  if (n.fehler) { plan.fehler = heim || !n.da || !z || z.art !== "heim" ? n.fehler : n.fehler.replace("Du bist schon an der", "Ab der").replace(". ", ": "); if (z && z.art === "heim" && !route) busAn = n.busOrt || ""; zeichne(); return maleplan(); } if (z && z.art !== "heim" && plan.ohneSchwarz && n.verbindungSchwarz && !trotzdem) { plan.frage = { z, n }; return maleplan(); } n.ab = heim ? "" : plan.ab; if (z && z.art === "huette") n.ziel = z.n; if (n.runde) { verlauf = [...verlauf, Route.merkmal(n)].slice(-12); n.verlauf = verlauf; } setzeRoute(n);
+  Route.setzeTempo(netz, z && z.art === "heim" ? null : tempoHeute()); const via = z && z.art !== "heim" ? plan.via : null;
+  const n = z && z.art === "heim" ? Route.planeHeimweg(netz, start, kreis.heim, Date.now()) : via ? Route.planeUeber(netz, start, via, z, o) : z ? Route.planeZiel(netz, start, z, o) : Route.planeRunde(netz, start, plan.stufe, plan.min, Math.random, verlauf, gebiete(), Date.now(), plan.viaR, plan.endeR); gewaehlt = null; $("plan").scrollTop = 0;
+  if (n.fehler) { plan.fehler = heim || !n.da || !z || z.art !== "heim" ? n.fehler : n.fehler.replace("Du bist schon an der", "Ab der").replace(". ", ": "); if (z && z.art === "heim" && !route) busAn = n.busOrt || ""; zeichne(); return maleplan(); } if (z && z.art !== "heim" && plan.ohneSchwarz && n.verbindungSchwarz && !trotzdem) { plan.frage = { z, n }; return maleplan(); } n.ab = heim ? "" : plan.ab; if (z && z.art === "huette") n.ziel = z.n; if (n.runde) { verlauf = [...verlauf, Route.merkmal(n)].slice(-12); n.verlauf = verlauf; } if (z) plan.via = null; setzeRoute(n);
 }
 let markiert = null; const streckenVon = m => netz.kanten.filter(e => e.f === "lift" && !e.ab && m.m.test(e.n)).map(e => e.p);
 function markiere(m) { markiert = m; markband(); ordne(); zeichne(); }
@@ -722,7 +796,7 @@ return { liveBis, livePersonen, letzterOrt, alterText, WERTE, schluessel, lies, 
 })();
 // Die Hülle holt sich alle Bruchteile einer Sekunde ab, was nur sie kann: speichern, anrufen, Claude öffnen, kopieren
 const auftraege = [], wunsch = () => auftraege.length ? JSON.stringify(auftraege.splice(0)) : null;
-const FMERK = "ski-freunde", kreis = (() => { let s = D.f; if (!s) try { s = JSON.parse(localStorage.getItem(FMERK)); } catch (e) {} s = s || {}; return { name: s.name || "", freunde: Array.isArray(s.freunde) ? s.freunde : [], liga: s.liga || null, zaehl: s.zaehl || {}, heim: s.heim || Route.HEIM[0], live: s.live || null, weg: s.weg || null, nach: s.nach || {}, fertig: s.fertig || {} }; })();
+const FMERK = "ski-freunde", kreis = (() => { let s = D.f; if (!s) try { s = JSON.parse(localStorage.getItem(FMERK)); } catch (e) {} s = s || {}; return { name: s.name || "", freunde: Array.isArray(s.freunde) ? s.freunde : [], tempo: s.tempo || 0, liga: s.liga || null, zaehl: s.zaehl || {}, heim: s.heim || Route.HEIM[0], live: s.live || null, weg: s.weg || null, nach: s.nach || {}, fertig: s.fertig || {} }; })();
 const merkeKreis = () => { if (!D.vorschau) return auftraege.push({ merke: kreis }); try { localStorage.setItem(FMERK, JSON.stringify(kreis)); } catch (e) {} };
 const verweis = (k, x, url) => { const a = el("a", k, x); a.href = url; if (/^https/.test(url)) { a.target = "_blank"; a.rel = "noopener"; } a.onclick = e => { if (gezogen) return e.preventDefault();  }; return a; };
 const kopiere = (x, b) => { const alt = b.textContent, gut = () => { b.textContent = "Kopiert"; setTimeout(() => { b.textContent = alt; }, 2000); }; navigator.clipboard.writeText(x).then(gut, () => { b.textContent = "Kopieren ging nicht"; }); };
@@ -732,7 +806,7 @@ function frage(text) {
   text = text.trim(); if (!text) return; const a = Frage.antworte(text, { r, jetzt: Date.now(), Route, netz, route, freunde: kreis.freunde }), d = el("div", "rede"), k = el("div", "reihe"); let x = a.text;
   if (a.tat === "ende") { if (route) setzeRoute(null); }
   if (a.tat === "route") {
-    const z = a.z, alt = [plan.ab, plan.stufe, plan.min, plan.gebiete]; plan.ab = z.ab || ""; plan.selbst = !!z.ab; if (z.art === "runde") { plan.stufe = z.stufe; plan.min = z.minuten; plan.gebiete = z.gebiete.length ? z.gebiete : null; }
+    const z = a.z, alt = [plan.ab, plan.stufe, plan.min, plan.gebiete]; plan.ab = z.ab || ""; plan.selbst = !!z.ab; if (z.art === "runde") { plan.stufe = z.stufe; plan.min = z.minuten; plan.gebiete = z.gebiete.length ? z.gebiete : null; plan.viaR = plan.endeR = null; } plan.via = null;
     if (!plan.ab && !(z.art === "heim" ? hier() : hierStart().length)) { x = "Ich kenne deinen Standort gerade nicht. Sag dazu, wo du startest, zum Beispiel „ab Gerlos“."; } else { rechne(z.art === "runde" ? null : z);
       if (plan.fehler) { x = plan.fehler; plan.fehler = ""; } else if (plan.frage) { x = "Ohne schwarze Piste geht es nicht. Im Planer kannst du entscheiden."; k.append(knopf("stark", "Zum Planer", () => { zeigePlan(true); seite(true); })); } else { x = ((a.schafft ? Route.schafftSatz(route, Date.now()) + " " : "") + Route.routenSatz(route, Date.now())).replace(/ Die Aktionstaste[^.]*\./, " Den ganzen Weg siehst du auf der Karte."); k.append(knopf("stark", "Auf der Karte zeigen", () => zurKarte(zeigeRoute))); } }
     if (plan.fehler || !route) [plan.ab, plan.stufe, plan.min, plan.gebiete] = alt;
@@ -768,7 +842,7 @@ function anwenden(r, stand, tag) {
 }
 return { heute, druecke, dauer, anwenden };
 })();
-let rAlle = r, steuerBild = "";
+let rAlle = r, steuerBild = ""; merkeTempo();
 const gezaehlt = () => Zaehl.anwenden(rAlle, kreis.zaehl, Liga.tagName(Date.now()));
 r = gezaehlt();
 const steuerText = () => D.steuerText ? D.steuerText() : rAlle.ohne ? "Dafür brauchst du die App Overland." : rAlle.punkte && Date.now() - (rAlle.zeit || 0) < 15 * 60000 ? "Läuft auch gesperrt, solange Overland an ist." : "Von Overland kommt gerade nichts. Schau dort, ob „Tracking Enabled“ an ist.";
@@ -843,47 +917,56 @@ function maleliga(p) {
   } else t.push(el("p", "hinweis", "Seht, wer die meisten Kilometer, Abfahrten und Höhenmeter hat. Dafür braucht ihr eine gemeinsame Gruppe."), knopf("gross", "Gruppe beitreten oder gründen", () => { ligaNeu = true; freundNeu = false; maleplan(); }));
   p.replaceChildren(...t);
 }
+const tempozeile = () => { const s = el("p", "hinweis", tempoSatz()); s.id = "temposatz"; return s; };
+const zielbild = z => z.art === "huette" ? huettenbild() : z.art === "action" ? blitzbild() : z.art === "piste" ? schildchen(z.n, (alleZiele.find(q => q.art === "piste" && q.n === z.n) || {}).f) : seilbild();
+const stoppzeile = v => { const z = el("div", "stopp"), x = el("div", "", Route.zielwort(v)); x.append(el("small", "", "Dein Zwischenziel")); z.append(zielbild(v), x); return z; };
+// Feld, das ein Zwischenziel oder Endziel zeigt und beim Tippen die Auswahl öffnet
+const FELD = { via: ["Zwischenziel", "Keins"], viaR: ["Zwischenziel", "Keins"], endeR: ["Endziel", "Zurück zum Start"] };
+function zielfelder(...f) { const l = el("div", "tafel felder"); for (const k of f) { const b = knopf("", "", () => { plan.waehlt = k; plan.suche = ""; plan.fehler = ""; maleplan(); $("plan").scrollTop = 0; }); b.append(el("span", "", FELD[k][0]), el("b", plan[k] ? "" : "leer", plan[k] ? Route.zielwort(plan[k]) : FELD[k][1])); l.append(b); } return l; }
+function nimm(z) { if (!plan.waehlt) return rechne(z); plan[plan.waehlt] = z; plan.waehlt = ""; plan.suche = ""; maleplan(); $("plan").scrollTop = 0; }
+const wieder = () => { const w = route.wunsch || {}; plan.viaR = w.via || null; plan.endeR = w.ende || null; };
 function maleplan() {
   const p = $("plan"), t = []; if (!planung) return;
   if (plan.seite) return ({ frag: malefrag, freunde: malefreunde, liga: maleliga })[plan.seite](p); if (plan.zeiten) return malezeiten(p);
   if (plan.frage) { const { z, n } = plan.frage, h = el("p", "hinweis warnung"); h.append(el("b", "", z.art === "piste" && n.schwarze + "" === z.n ? "Piste " + z.n + " ist selbst schwarz." : "Ohne schwarze Piste geht es nicht."), Route.schwarzSatz(n) + ". Du hast „Schwarze Pisten meiden“ an."); return p.replaceChildren(el("h2", "", "Nach " + Route.zielname(z)), h, knopf("gross", "Trotzdem zeigen", () => rechne(z, true)), knopf("gross zwei", "Anderes Ziel", () => { plan.frage = null; gewaehlt = null; if (route) setzeRoute(null); else maleplan(); })); }
-  if (route && !gewaehlt) {
-    const drei = el("div", "drei"); for (const [a, b] of [["≈ " + (route.min < 60 ? route.min + " min" : komma(route.min / 60, 1) + " h"), "ohne Pausen"], [komma(route.km, 1) + " km", "Piste"], [route.lifte, route.lifte === 1 ? "Lift" : "Lifte"]]) { const d = el("div"); d.append(el("b", "", a), el("span", "", b)); drei.append(d); }
+  if (route && !gewaehlt && !plan.waehlt) {
+    const drei = el("div", "drei"); for (const [a, b] of [[dauerText(route), "ohne Pausen"], [komma(route.km, 1) + " km", "Piste"], [route.lifte, route.lifte === 1 ? "Lift" : "Lifte"]]) { const d = el("div"); d.append(el("b", "", a), el("span", "", b)); drei.append(d); } drei.firstChild.firstChild.id = "dauer";
     const ers = route.ersatz ? [(() => { const q = el("p", "hinweis warnung"); q.append(el("b", "", "Anderer Heimweg"), route.ersatz); return q; })()] : [], h = el("p", "hinweis"), extra = [!route.verbindungSchwarz && Route.schwarzSatz(route) && Route.schwarzSatz(route) + ".", route.schlepp && (plan.ohneSchwarz ? "Ohne Schlepplift oder schwarze Piste geht es hier nicht." : "Ohne Schlepplift geht es hier nicht."), route.talfahrt && "Eine Gondel fährst du talwärts. Ob sie dich mitnimmt, vor Ort fragen.", route.skiroute && "Enthält eine Skiroute, die ist oft nicht präpariert.", route.runde && "Ende bei " + route.ende + "."].filter(Boolean).join(" ");
     h.append(el("b", "", "Ob alles offen ist, weiß die App nicht. Prüfe das vor Ort."), extra ? " " + extra : ""); const s = el("p", "hinweis"); s.id = "schluss"; maleSchluss(s); const warum = Route.abweichung(route), w = [route.verbindungSchwarz && ["Ohne schwarze Piste gibt es hier keine Verbindung.", Route.schwarzSatz(route) + "."], warum && ["Anders als gewünscht", warum, " ruhig"]].filter(Boolean).map(([a, b, k]) => { const q = el("p", "hinweis warnung" + (k || "")); q.append(el("b", "", a), b); return q; });
-    const dazu = (route.mehr || []).map(g => knopf("gross zwei", g + " dazunehmen", () => { plan.stufe = route.stufe; plan.min = route.minuten; plan.ab = route.ab || ""; plan.gebiete = Route.GEBIETE.filter(x => x === g || route.gebiete.includes(x)); rechne(); })); const l = el("div", "tafel");
-    route.schritte.forEach((q, i) => { const z = knopf(i < (route.bei || 0) || route.fertig ? "vorbei" : i === (route.bei || 0) ? "jetzt" : "", "", () => zeigeEtappe(i)), x = el("div", "", q.art === "piste" ? (q.n ? "Piste " + q.n : Route.vonSchritt(q)) : Route.vonSchritt(q)); x.append(el("small", "", q.art === "lift" ? "etwa " + Math.max(1, Math.round(q.s / 60)) + " min mit Warten" : komma(q.m / 1000, 1) + " km · " + Math.round(q.hm) + " m bergab")); z.append(q.art === "piste" ? schildchen(q.n || "", q.f) : seilbild(), x); l.append(z); });
-    if (busOrt()) { const z = knopf("", "", zeigeBus), x = el("div", "", "Bus nach Gmünd"), s = Route.busSatz(route, Date.now()).split(". ")[0]; if (s) x.append(el("small", "", s)); z.append(busbild(), x); l.append(z); }
-    t.push(el("h2", "", route.titel + (route.ab ? ", ab " + route.ab : "")), ...ers, drei, s, ...w, knopf("gross", "Auf der Karte zeigen", zeigeRoute), ...dazu, h, el("p", "hinweis", "Tippe auf einen Schritt, dann siehst du ihn auf der Karte."), l); if (route.runde) t.push(knopf("gross zwei", "Andere Runde", () => { plan.stufe = route.stufe; plan.min = route.minuten; plan.ab = route.ab || ""; plan.gebiete = route.gebiete || plan.gebiete; rechne(); })); t.push(knopf("gross rot", "Route beenden", () => setzeRoute(null))); return p.replaceChildren(...t);
+    const dazu = (route.mehr || []).map(g => knopf("gross zwei", g + " dazunehmen", () => { plan.stufe = route.stufe; plan.min = route.minuten; plan.ab = route.ab || ""; plan.gebiete = Route.GEBIETE.filter(x => x === g || route.gebiete.includes(x)); wieder(); rechne(); })); const l = el("div", "tafel");
+    route.schritte.forEach((q, i) => { if (route.via && route.via.bei === i && i) l.append(stoppzeile(route.via)); const z = knopf(i < (route.bei || 0) || route.fertig ? "vorbei" : i === (route.bei || 0) ? "jetzt" : "", "", () => zeigeEtappe(i)), x = el("div", "", q.art === "piste" ? (q.n ? "Piste " + q.n : Route.vonSchritt(q)) : Route.vonSchritt(q)); x.append(el("small", "", q.art === "lift" ? "etwa " + Math.max(1, Math.round(q.s / 60)) + " min mit Warten" : komma(q.m / 1000, 1) + " km · " + Math.round(q.hm) + " m bergab")); z.append(q.art === "piste" ? schildchen(q.n || "", q.f) : seilbild(), x); l.append(z); });
+    if (route.via && route.via.bei === route.schritte.length) l.append(stoppzeile(route.via)); if (busOrt()) { const z = knopf("", "", zeigeBus), x = el("div", "", "Bus nach Gmünd"), s = Route.busSatz(route, Date.now()).split(". ")[0]; if (s) x.append(el("small", "", s)); z.append(busbild(), x); l.append(z); }
+    t.push(el("h2", "", route.titel + (route.ab ? ", ab " + route.ab : "")), ...ers, drei, s, ...w, knopf("gross", "Auf der Karte zeigen", zeigeRoute), ...dazu, h, ...(route.heim ? [] : [tempozeile()]), el("p", "hinweis", "Tippe auf einen Schritt, dann siehst du ihn auf der Karte."), l); if (route.runde) t.push(knopf("gross zwei", "Andere Runde", () => { plan.stufe = route.stufe; plan.min = route.minuten; plan.ab = route.ab || ""; plan.gebiete = route.gebiete || plan.gebiete; wieder(); rechne(); })); t.push(knopf("gross rot", "Route beenden", () => setzeRoute(null))); return p.replaceChildren(...t);
   }
   const nah = hierStart().length > 0; if (!plan.ab && !nah) plan.ab = "Zell"; const start = [el("h2", "", "Start"), auswahl([["", "Hier", !nah], ["Zell", "Zell"], ["Gerlos", "Gerlos"], ["Königsleiten", "Königsl."]], plan.ab, w => { plan.ab = w; plan.selbst = !!w; maleplan(); })];
   const ohne = knopf("schalter", "Schwarze Pisten meiden", () => { plan.ohneSchwarz = !plan.ohneSchwarz; ohne.setAttribute("aria-checked", plan.ohneSchwarz); }); ohne.setAttribute("role", "switch"); ohne.setAttribute("aria-checked", plan.ohneSchwarz); ohne.append(el("i"));
   const fehler = plan.fehler ? [(() => { const f = el("p", "hinweis"); f.append(el("b", "", plan.fehler)); return f; })()] : [];
-  if (gewaehlt) { const n = Route.zielname(gewaehlt); return p.replaceChildren(el("h2", "", "Nach " + n), ...(gewaehlt.art === "lift" ? [(() => { const q = Route.zeitFuer(gewaehlt.n); return el("p", "hinweis", q ? "Laut Fahrplan: " + Route.liftzeit(q, Date.now()).text + "." : "Für diesen Lift ist keine eigene Zeit bekannt. Die App rechnet mit der letzten Fahrt um 16:00 Uhr."); })()] : []), ...fehler, ...start, ohne, knopf("gross", "Route hierhin", () => rechne(gewaehlt)), knopf("gross zwei", "Anderes Ziel", () => { gewaehlt = null; if (route) setzeRoute(null); else maleplan(); })); }
-  t.push(auswahl([["ziel", "Ziel"], ["runde", "Runde"]], plan.art, w => { plan.art = w; plan.nurEins = false; plan.fehler = ""; maleplan(); }), ...fehler, ...(fehler.length && busOrt() ? [knopf("gross zwei", "Busweg auf der Karte", zeigeBus)] : []), ...(plan.art === "ziel" ? [heimkarte(), ...(Route.inGerlos(kreis.heim) ? [buskarte()] : [])] : []), ...start);
-  if (plan.art === "runde") {
+  if (gewaehlt && !plan.waehlt) { const n = Route.zielname(gewaehlt); return p.replaceChildren(el("h2", "", "Nach " + n), ...(gewaehlt.art === "lift" ? [(() => { const q = Route.zeitFuer(gewaehlt.n); return el("p", "hinweis", q ? "Laut Fahrplan: " + Route.liftzeit(q, Date.now()).text + "." : "Für diesen Lift ist keine eigene Zeit bekannt. Die App rechnet mit der letzten Fahrt um 16:00 Uhr."); })()] : []), ...fehler, ...start, zielfelder("via"), ohne, knopf("gross", "Route hierhin", () => rechne(gewaehlt)), knopf("gross zwei", "Anderes Ziel", () => { gewaehlt = null; if (route) setzeRoute(null); else maleplan(); })); }
+  if (plan.waehlt) t.push(el("h2", "", FELD[plan.waehlt][0] + " wählen"), knopf("gross zwei", plan[plan.waehlt] ? FELD[plan.waehlt][0] + " entfernen" : "Abbrechen", () => { plan[plan.waehlt] = null; plan.waehlt = ""; plan.suche = ""; maleplan(); }));
+  else t.push(auswahl([["ziel", "Ziel"], ["runde", "Runde"]], plan.art, w => { plan.art = w; plan.nurEins = false; plan.fehler = ""; maleplan(); }), ...fehler, ...(fehler.length && busOrt() ? [knopf("gross zwei", "Busweg auf der Karte", zeigeBus)] : []), ...(plan.art === "ziel" ? [heimkarte(), ...(Route.inGerlos(kreis.heim) ? [buskarte()] : [])] : []), ...start);
+  if (plan.art === "runde" && !plan.waehlt) {
     const g = gebiete(), feld = el("div", "mehrfach"); for (const n of Route.GEBIETE) { const an = g.includes(n), b = knopf("", "", () => { const neu = Route.GEBIETE.filter(x => x === n ? !an : g.includes(x)); plan.nurEins = !neu.length; if (!neu.length) maleplan(); else { plan.gebiete = neu; plan.fehler = ""; maleplan(); } }); b.setAttribute("aria-pressed", an); b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7.500"/></svg>'; b.append(n); feld.append(b); }
     t.push(el("h2", "", "Gebiete, auch mehrere"), feld, ...(plan.nurEins ? [el("p", "hinweis", "Mindestens ein Gebiet muss gewählt sein. Wähle zuerst ein anderes dazu.")] : []), el("h2", "", "Schwierigkeit"), auswahl([["leicht", "Leicht"], ["mittel", "Mittel"], ["schwer", "Schwer"]], plan.stufe, w => { plan.stufe = w; maleplan(); }), el("p", "hinweis", { leicht: "Möglichst blaue Pisten. Kurze rote Stücke sind manchmal nötig.", mittel: "Vor allem rote Pisten, schwarze nur, wenn es zwischen den Gebieten keinen anderen Weg gibt.", schwer: "Viele schwarze Pisten, verbunden mit roten." }[plan.stufe]),
-      el("h2", "", "Dauer, ohne Pausen"), auswahl([[60, "1 h"], [120, "2 h"], [180, "3 h"], [240, "4 h"], [300, "5 h"]], plan.min, w => { plan.min = w; maleplan(); }), knopf("gross", "Runde vorschlagen", () => rechne()));
+      el("h2", "", "Dauer, ohne Pausen"), auswahl([[60, "1 h"], [120, "2 h"], [180, "3 h"], [240, "4 h"], [300, "5 h"]], plan.min, w => { plan.min = w; maleplan(); }), tempozeile(), el("h2", "", "Ziele, wenn du willst"), zielfelder("viaR", "endeR"), knopf("gross", "Runde vorschlagen", () => rechne()));
     return p.replaceChildren(...t);
   }
   const feld = el("input"), liste = el("div"); feld.placeholder = "Hütte, Funpark, Piste oder Lift"; feld.value = plan.suche; feld.setAttribute("aria-label", "Ziel suchen"); feld.autocomplete = "off"; feld.autocapitalize = "none"; feld.setAttribute("autocorrect", "off"); feld.enterKeyHint = "search";
   const da = Route.erreichbar(netz, plan.ab ? Route.startTal(netz, plan.ab) : hierStart()), fest = q => q.art === "ort" || q.art === "huette" || q.art === "action" || da.has(q.art + q.n);
   const filter = () => { const w = Route.gleichText(plan.suche), treffer = alleZiele.filter(q => !w || (" " + Route.gleichText(Route.zielname(q))).includes(" " + w) || q.art === "piste" && q.n.startsWith(w)), z = treffer.filter(fest), fern = treffer.filter(q => !fest(q)), teile = [], g = el("div"), l = el("div", "tafel"), o = el("div", "tafel"), h = el("div", "tafel"), s = el("div", "tafel"); g.id = "nummern"; if (!w) for (const l of plaetze) { const b = knopf("", "", () => zeigePlatz(l)), d = el("div", "", l[0].platz); d.append(el("small", "", l.map(actionArt).join(", "))); b.append(blitzbild(), d); s.append(b); }
-    for (const q of z) if (q.art === "action") { if (!w) continue; const b = knopf("", "", () => rechne(q)), d = el("div", "", q.n); d.append(el("small", "", q.wo + " · " + actionOrt(q))); b.append(blitzbild(), d); s.append(b); } else if (q.art === "piste") { const b = knopf("", q.n, () => rechne(q)); b.style.background = pistenfarbe(q.f); b.setAttribute("aria-label", "Piste " + q.n + " " + q.f); g.append(b); } else { const b = knopf("", "", () => rechne(q)); if (q.art === "lift") b.append(seilbild()); if (q.art === "huette") { const d = el("div", "", q.n); d.append(el("small", "", q.wo + " · " + q.z + " m")); b.append(huettenbild(), d); h.append(b); continue; } b.append(q.n + (q.art === "ort" ? " (Tal)" : "")); (q.art === "ort" ? o : l).append(b); }
+    for (const q of z) if (q.art === "action") { if (!w) continue; const b = knopf("", "", () => nimm(q)), d = el("div", "", q.n); d.append(el("small", "", q.wo + " · " + actionOrt(q))); b.append(blitzbild(), d); s.append(b); } else if (q.art === "piste") { const b = knopf("", q.n, () => nimm(q)); b.style.background = pistenfarbe(q.f); b.setAttribute("aria-label", "Piste " + q.n + " " + q.f); g.append(b); } else { const b = knopf("", "", () => nimm(q)); if (q.art === "lift") b.append(seilbild()); if (q.art === "huette") { const d = el("div", "", q.n); d.append(el("small", "", q.wo + " · " + q.z + " m")); b.append(huettenbild(), d); h.append(b); continue; } b.append(q.n + (q.art === "ort" ? " (Tal)" : "")); (q.art === "ort" ? o : l).append(b); }
     if (o.firstChild) teile.push(el("h2", "", "Orte"), o); if (h.firstChild) teile.push(el("h2", "", "Hütten"), h); if (s.firstChild) teile.push(el("h2", "", "Action"), s); if (g.firstChild) teile.push(el("h2", "", "Pisten"), g); if (l.firstChild) teile.push(el("h2", "", "Lifte"), l); if (fern.length) teile.push(el("p", "hinweis", "Von deinem Start nicht mit Pisten und Liften verbunden: " + fern.map(Route.zielname).join(", ") + ".")); liste.replaceChildren(...(teile.length ? teile : [el("p", "hinweis", "Nichts gefunden.")])); };
-  const platz = () => { const k = t.filter(x => x.className === "heim"); for (const x of k) x.hidden = !!feld.value.trim(); }; platz(); feld.oninput = () => { plan.suche = feld.value; platz(); filter(); }; feld.onkeydown = e => { if (e.key === "Enter") { const z = Route.verstehe(feld.value, netz); if ((z.n || z.art === "action") && z.art !== "unbekannt") { feld.blur(); rechne(z); } } }; filter(); t.push(ohne, el("h2", "", "Ziel"), feld, liste); p.replaceChildren(...t);
+  const platz = () => { const k = t.filter(x => x.className === "heim"); for (const x of k) x.hidden = !!feld.value.trim(); }; platz(); feld.oninput = () => { plan.suche = feld.value; platz(); filter(); }; feld.onkeydown = e => { if (e.key === "Enter") { let z = Route.verstehe(feld.value, netz); if (z.art === "unbekannt") { const w = Route.gleichText(feld.value), l = alleZiele.filter(q => w && (" " + Route.gleichText(Route.zielname(q))).includes(" " + w)); if (l.length === 1) z = l[0]; } if ((z.n || z.art === "action") && z.art !== "unbekannt") { feld.blur(); plan.waehlt && !["huette", "action", "piste", "lift", "ort"].includes(z.art) ? 0 : nimm(z); } } }; filter(); t.push(...(plan.waehlt ? [] : [zielfelder("via"), ohne, el("h2", "", "Ziel")]), feld, liste); p.replaceChildren(...t);
 }
 // Action-Orte: ein Zeichen je Platz, die Karte darunter zeigt die Stationen
 const plaetze = [...new Set(netz.act.map(a => a.platz))].map(p => netz.act.filter(a => a.platz === p)), ACTION = { park: "Funpark", funrun: "Fun Run", movie: "SkiMovie", speed: "Speedcheck", foto: "Photopoint" };
 const actionArt = a => /^(Riesentorlauf|Kids Speedcheck|Snowpark)/.test(a.n) ? a.n.match(/^(Riesentorlauf|Kids Speedcheck|Snowpark)/)[0] : ACTION[a.typ], actionOrt = a => a.hinweis + (a.etwa ? ", Stelle ungefähr" : "");
 const blitzbild = () => { const d = el("div"); d.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.500 3 5 14h6l-.500 7L19 10h-6z"/></svg>'.replace(/500/g, "5"); return d.firstChild; };
-function zuAction(a) { zuPlatz(); plan.frage = null; plan.fehler = ""; if (!plan.selbst && hierStart().length) plan.ab = ""; if (plan.ab && plan.selbst || hierStart().length) { zeigePlan(true); seite(true); rechne(a); } else { gewaehlt = a; zeigePlan(true); seite(true); } }
+function zuAction(a) { zuPlatz(); if (plan.waehlt) return nimm(a); plan.frage = null; plan.fehler = ""; if (!plan.selbst && hierStart().length) plan.ab = ""; if (plan.ab && plan.selbst || hierStart().length) { zeigePlan(true); seite(true); rechne(a); } else { gewaehlt = a; zeigePlan(true); seite(true); } }
 const zuPlatz = () => { $("aktion").hidden = true; };
 function zeigePlatz(l) {
   const zu = knopf("zu", "", zuPlatz), k = el("div", "k"); zu.setAttribute("aria-label", "Schließen"); zu.textContent = "×"; k.append(el("b", "", l[0].platz), zu);
   const fuss = el("p", "", "Ob heute offen ist, weiß die App nicht. "); fuss.append(verweis("", "Offiziell nachsehen", "https://www.zillertalarena.com/winter/skigebiet/snowparks/"));
-  $("aktion").replaceChildren(k, ...l.map(a => { const b = knopf("", "", () => zuAction(a)), d = el("div", "", actionArt(a)); d.append(el("small", "", actionOrt(a))); b.append(d, el("span", "", "Route")); b.setAttribute("aria-label", "Route zu " + a.n + ", " + actionOrt(a)); return b; }), fuss); $("aktion").hidden = false; $("aktion").scrollTop = 0;
+  $("aktion").replaceChildren(k, ...l.map(a => { const b = knopf("", "", () => zuAction(a)), d = el("div", "", actionArt(a)); d.append(el("small", "", actionOrt(a))); b.append(d, el("span", "", plan.waehlt ? "Wählen" : "Route")); b.setAttribute("aria-label", (plan.waehlt ? "Wählen: " : "Route zu ") + a.n + ", " + actionOrt(a)); return b; }), fuss); $("aktion").hidden = false; $("aktion").scrollTop = 0;
 }
 addEventListener("pointerdown", e => { if (!$("aktion").hidden && !$("aktion").contains(e.target)) zuPlatz(); }, true);
 // Tipp auf eine Pistennummer oder einen Lift in der Karte
