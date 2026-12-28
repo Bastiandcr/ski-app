@@ -251,7 +251,7 @@ const freiOben = () => $("oben").getBoundingClientRect().bottom;
 const alles = sofort => { folgen = false; const [x0, y0, x1, y1] = arena, x = (x0 + x1) / 2, y = (y0 + y1) / 2, a = B < H ? 1.02 : 0, d = B < H ? 27000 : 21000; if (sofort === true) { zx = x; zy = y; dist = d; az = a; kamera(true); zeichne(); } else flieg(x, y, d, a); };
 const zuMir = (neu, sofort) => { if (!ich) return alles(sofort); folgen = true; if (sofort) { zx = ich[0]; zy = ich[1]; dist = 3600; az = 0; kamera(true); zeichne(); } else flieg(ich[0], ich[1], neu === true ? dist : 2600, neu === true ? az : 0); };
 // Wird vom Skript aufgerufen, sobald Overland neue Punkte geschrieben hat oder das iPhone eine frische Position kennt.
-function neu(n) { rAlle = n; r = gezaehlt(); genauer = null; standort(); merkeTempo(); folgeRoute(); kopf(); werte(); steuer(); { const d = $("dauer"), s = $("temposatz"); if (d && route) d.textContent = dauerText(route); if (s) s.textContent = tempoSatz(); } $("ich").style.display = ich ? "" : "none"; folgen ? zuMir(true) : zeichne(); }
+function neu(n) { rAlle = n; weiterVonSelbst(); r = gezaehlt(); genauer = null; standort(); merkeTempo(); folgeRoute(); kopf(); werte(); steuer(); { const d = $("dauer"), s = $("temposatz"); if (d && route) d.textContent = dauerText(route); if (s) s.textContent = tempoSatz(); } $("ich").style.display = ich ? "" : "none"; folgen ? zuMir(true) : zeichne(); }
 function position(lon, lat, m) { genauigkeit = m; genauer = [lon, lat]; ich = M(lon, lat); if (r.ohne) kopf(); folgeRoute(); $("ich").style.display = ""; folgen ? zuMir(true) : zeichne(); }
 
 // ---------- Routenplaner ----------
@@ -834,22 +834,28 @@ function druecke(stand, tag, was, jetzt, ab) {
   if (i.length) n[tag] = { s: was === "start" ? "l" : was === "pause" ? "p" : "s", i }; for (const t of Object.keys(n).sort().slice(0, -14)) delete n[t]; return n;
 }
 const dauer = (a, jetzt) => a ? a.i.reduce((s, [v, b]) => s + Math.max(0, (b === null ? jetzt : b) - v), 0) : 0;
-// Eine Fahrt zählt, wenn ihre Mitte in der gezählten Zeit liegt.
+// Pause hält nur die Uhr an. Wer fährt, macht keine Pause: Fahrten zählen vom ersten Start bis zum Stopp, auch wenn „Weiter“ fehlt.
 function anwenden(r, stand, tag) {
   const a = heute(stand, tag); if (!a || !r || !r.fahrten) return r;
-  const drin = f => { const m = (f.von + f.bis) / 2; return a.i.some(([v, b]) => m >= v && (b === null || m <= b)); }, l = r.fahrten.filter(drin), ab = l.filter(f => f.ab), s = k => ab.reduce((x, f) => x + f[k], 0), m = ab.reduce((x, f) => Math.max(x, f.max), 0), u = r.fahrten.filter(f => f.ab).pop();
+  const los = a.i[0][0], ende = a.s === "s" ? a.i[a.i.length - 1][1] : Infinity, drin = f => (f.von + f.bis) / 2 >= los && f.von < ende, l = r.fahrten.filter(drin), ab = l.filter(f => f.ab), s = k => ab.reduce((x, f) => x + f[k], 0), m = ab.reduce((x, f) => Math.max(x, f.max), 0), u = r.fahrten.filter(f => f.ab).pop();
   return { ...r, abfahrten: ab.length, lifte: l.length - ab.length, km: s("m") / 1000, hoehenmeter: Math.round(s("fall")), luecken: s("luecken"), max: m ? Math.round(m * 3.6) : null, schnitt: s("sek") ? Math.round(s("m") / s("sek") * 3.6) : null, letzte: u && drin(u) ? r.letzte : null, ...(r.liste ? { liste: r.liste.filter(drin) } : {}) };
 }
-return { heute, druecke, dauer, anwenden };
+// Pause vergessen? Gibt die Zeit zurück, seit der wieder gefahren wird, sonst null
+function gehtWeiter(r, stand, tag, jetzt) {
+  const a = heute(stand, tag); if (!a || a.s !== "p" || !r) return null; const seit = a.i[a.i.length - 1][1], f = (r.fahrten || []).find(f => f.von >= seit && f.bis - f.von > 60000);
+  if (f) return f.von; return jetzt - seit > 120000 && !r.veraltet && r.tempo >= 12 && !(r.ort && /^im Lift/.test(r.ort.text)) ? jetzt : null;
+}
+return { heute, druecke, dauer, anwenden, gehtWeiter };
 })();
 let rAlle = r, steuerBild = ""; merkeTempo();
 const gezaehlt = () => Zaehl.anwenden(rAlle, kreis.zaehl, Liga.tagName(Date.now()));
 r = gezaehlt();
 const steuerText = () => D.steuerText ? D.steuerText() : rAlle.ohne ? "Dafür brauchst du die App Overland." : rAlle.punkte && Date.now() - (rAlle.zeit || 0) < 15 * 60000 ? "Läuft auch gesperrt, solange Overland an ist." : "Von Overland kommt gerade nichts. Schau dort, ob „Tracking Enabled“ an ist.";
-function druecke(was, ab) { kreis.zaehl = Zaehl.druecke(kreis.zaehl, Liga.tagName(Date.now()), was, Date.now(), ab); merkeKreis(); r = gezaehlt(); steuerBild = ""; kopf(); werte(); steuer(); if (was === "stopp") ligaAbgleich(true); }
+function druecke(was, ab) { if (was === "stopp") weiterVonSelbst(); kreis.zaehl = Zaehl.druecke(kreis.zaehl, Liga.tagName(Date.now()), was, Date.now(), ab); merkeKreis(); r = gezaehlt(); steuerBild = ""; kopf(); werte(); steuer(); if (was === "stopp") ligaAbgleich(true); }
+function weiterVonSelbst() { const ab = Zaehl.gehtWeiter(rAlle, kreis.zaehl, Liga.tagName(Date.now()), Date.now()); if (ab !== null) { kreis.zaehl = Zaehl.druecke(kreis.zaehl, Liga.tagName(Date.now()), "start", Date.now(), ab); merkeKreis(); steuerBild = ""; } }
 function steuer() {
   const a = Zaehl.heute(kreis.zaehl, Liga.tagName(Date.now())), min = Math.floor(Zaehl.dauer(a, Date.now()) / 60000), zeit = a ? Math.floor(min / 60) + ":" + String(min % 60).padStart(2, "0") + " h" : "", erste = !a && rAlle.fahrten && rAlle.fahrten[0], s = a ? a.s : "";
-  const [n, u, t] = s === "l" ? ["Zählt mit", steuerText(), [["Pause", "h", "pause"], ["Stopp", "r", "stopp"]]] : s === "p" ? ["Pause", "Fahrten in der Pause zählen nicht.", [["Weiter", "", "start"], ["Stopp", "r", "stopp"]]] : s === "s" ? ["Beendet", kreis.liga ? "Deine Werte kommen in die Bestenliste." : "Dein Tag ist fertig.", [["Wieder starten", "h", "start"]]] : erste ? ["Start vergessen?", "Du fährst seit " + uhrzeit(erste.von) + " Uhr. Mitzählen?", [["Ja, mitzählen", "", "start", erste.von], ["Nein, ab jetzt", "h", "start"]]] : ["Bereit", "Tippe auf Start, bevor du losfährst.", [["Start", "", "start"]]];
+  const [n, u, t] = s === "l" ? ["Zählt mit", steuerText(), [["Pause", "h", "pause"], ["Stopp", "r", "stopp"]]] : s === "p" ? ["Pause", "Fährst du wieder los, zählt die App von selbst weiter.", [["Weiter", "", "start"], ["Stopp", "r", "stopp"]]] : s === "s" ? ["Beendet", kreis.liga ? "Deine Werte kommen in die Bestenliste." : "Dein Tag ist fertig.", [["Wieder starten", "h", "start"]]] : erste ? ["Start vergessen?", "Du fährst seit " + uhrzeit(erste.von) + " Uhr. Mitzählen?", [["Ja, mitzählen", "", "start", erste.von], ["Nein, ab jetzt", "h", "start"]]] : ["Bereit", "Tippe auf Start, bevor du losfährst.", [["Start", "", "start"]]];
   const bild = [n, u, zeit].join("|"); if (bild === steuerBild) return; steuerBild = bild; const z = el("div", "z"), k = el("div", "t"); z.append(el("i"), el("b", "", n), el("span", "", zeit)); for (const [x, c, was, ab] of t) k.append(knopf(c, x, () => druecke(was, ab))); $("steuer").className = s; $("steuer").replaceChildren(z, el("p", "", u), k);
   $("stand").className = "glas " + s; $("stand").lastChild.textContent = s || erste ? n : "Start"; if (bereit) masse();
 }
