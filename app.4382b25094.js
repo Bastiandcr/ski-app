@@ -18,6 +18,7 @@ function kopf() {
   $("warn").textContent = r.ohne ? "" : !r.punkte ? "GPS wird gesucht …" : alt ? "Stand vor " + (alter < 7200 ? Math.round(alter / 60) + " Minuten" : Math.round(alter / 3600) + " Stunden") : r.luecken ? "Aufzeichnung hat Lücken, Werte eher zu niedrig" : "";
   if (!planung) $("datum").textContent = new Date().toLocaleDateString("de", { weekday: "long", day: "numeric", month: "long" });
 }
+let loeschAuf = false;
 function werte() {
   const w = [[r.max, "km/h", "Höchsttempo"], [komma(r.km, 1), "km", "Piste"], [r.abfahrten, "", r.abfahrten === 1 ? "Abfahrt" : "Abfahrten"], [r.schnitt, "km/h", "Schnitt"], [r.hoehenmeter, "m", "Bergab"], [r.lifte, "", r.lifte === 1 ? "Liftfahrt" : "Liftfahrten"]];
   const bau = ([z, e, t]) => { const d = el("div"), b = el("b", "", z === null ? "–" : z); if (z !== null && e) b.append(el("small", "", e)); d.append(b, el("span", "", t)); return d; };
@@ -32,7 +33,7 @@ function werte() {
       if (f.max !== null) { v.textContent = f.max; v.append(el("small", "", "km/h")); }
     }
     m.append(t, el("div", "d", f.art === "lift" ? "Lift, " + Math.max(1, Math.round((f.bis - f.von) / 60000)) + " min" : komma(f.km, 1) + " km · " + f.hm + " m bergab"));
-    z.append(el("time", "", uhrzeit(f.von)), m, v); return z;
+    z.append(el("time", "", uhrzeit(f.von)), m, loeschAuf ? knopf("weg", "Löschen", () => nachtragen(Zaehl.loesche(kreis.zaehl, Liga.tagName(Date.now()), f))) : v); return z;
   }) : [el("div", "", "")]));
   const ei = r.eigene || []; if (ei.length) { const z = ei.map((f, i) => { const d = el("div", "ab"), m = el("div"), t = el("div", "t"); for (const q of f.pisten) { const s = el("i", "", q.nr); s.style.background = pistenfarbe(q.farbe); t.append(s); } m.append(t, el("div", "d", komma(f.km, 1) + " km · " + f.hm + " m bergab · von Hand")); d.append(el("time", "", ""), m, knopf("weg", "Löschen", () => nachtragen(Zaehl.nimmWeg(kreis.zaehl, Liga.tagName(Date.now()), i)))); return d; }).reverse(); if (l.length) $("liste").append(...z); else $("liste").replaceChildren(...z); }
   if (!l.length && !ei.length) { const e = el("p", "", r.ohne ? "Tempo, Abfahrten und Kilometer gibt es nur mit der App Overland. Karte, Routen, Liftzeiten und Freunde gehen auch so." : "Hier erscheint jede Lift- und Pistenfahrt von heute."); e.id = "leer"; $("liste").replaceChildren(e); }
@@ -846,7 +847,7 @@ const heute = (stand, tag) => (stand && stand[tag] && Array.isArray(stand[tag].i
 function druecke(stand, tag, was, jetzt, ab) {
   const n = { ...stand }, a = heute(stand, tag), i = a ? a.i.map(z => [...z]) : [], l = i[i.length - 1];
   if (was === "start") { if (!l || l[1] !== null) i.push([ab || jetzt, null]); } else if (l && l[1] === null) l[1] = jetzt;
-  if (i.length) n[tag] = { ...(a && a.v || !a && ab ? { v: 1 } : {}), s: was === "start" ? "l" : was === "pause" ? "p" : "s", i }; for (const t of Object.keys(n).filter(t => t[0] !== "+").sort().slice(0, -14)) delete n[t]; return n;
+  if (i.length) n[tag] = { ...(a && a.v || !a && ab ? { v: 1 } : {}), s: was === "start" ? "l" : was === "pause" ? "p" : "s", i }; for (const t of Object.keys(n).filter(t => /^\d/.test(t)).sort().slice(0, -14)) delete n[t]; return n;
 }
 const dauer = (a, jetzt) => a ? a.i.reduce((s, [v, b]) => s + Math.max(0, (b === null ? jetzt : b) - v), 0) : 0;
 // Pause hält nur die Uhr an. Wer fährt, macht keine Pause: Fahrten zählen vom ersten Start bis zum Stopp, auch wenn „Weiter“ fehlt.
@@ -868,7 +869,16 @@ const NACH = "+", eigene = (stand, tag) => (stand && Array.isArray(stand[NACH + 
 function trageNach(stand, tag, f) { const n = { ...stand, [NACH + tag]: [...eigene(stand, tag), f].slice(0, 20) }; for (const t of Object.keys(n).filter(t => t[0] === NACH).sort().slice(0, -14)) delete n[t]; return n; }
 function nimmWeg(stand, tag, i) { const l = eigene(stand, tag).filter((f, j) => j !== i), n = { ...stand, [NACH + tag]: l }; if (!l.length) delete n[NACH + tag]; return n; }
 function mitEigenen(r, stand, tag) { const l = eigene(stand, tag); if (!l.length || !r) return r; const s = k => l.reduce((x, f) => x + f[k], 0); return { ...r, abfahrten: (r.abfahrten || 0) + l.length, km: (r.km || 0) + s("km"), hoehenmeter: (r.hoehenmeter || 0) + s("hm"), eigene: l }; }
-return { heute, druecke, dauer, gehtWeiter, vorher, mitVorher, eigene, trageNach, nimmWeg, anwenden: (r, stand, tag) => mitEigenen(anwenden(r, stand, tag), stand, tag) };
+// Gelöschte Fahrten liegen als Zeitspannen unter „-Tag“. Die GPS-Punkte bleiben, darum lassen sie sich zurückholen.
+const WEG = "-", geloescht = (stand, tag) => (stand && Array.isArray(stand[WEG + tag]) ? stand[WEG + tag] : []);
+function loesche(stand, tag, f) { const n = { ...stand, [WEG + tag]: [...geloescht(stand, tag), [f.von, f.bis]].slice(-60) }; for (const t of Object.keys(n).filter(t => t[0] === WEG).sort().slice(0, -14)) delete n[t]; return n; }
+function holeZurueck(stand, tag) { const n = { ...stand }; delete n[WEG + tag]; return n; }
+function ohneGeloeschte(r, stand, tag) {
+  const w = geloescht(stand, tag); if (!w.length || !r || !r.fahrten) return r;
+  const da = f => { const m = (f.von + f.bis) / 2; return !w.some(([v, b]) => m >= v && m <= b); }, l = r.fahrten.filter(da), ab = l.filter(f => f.ab), s = k => ab.reduce((x, f) => x + f[k], 0), m = ab.reduce((x, f) => Math.max(x, f.max), 0), u = r.fahrten.filter(f => f.ab).pop();
+  return { ...r, fahrten: l, abfahrten: ab.length, lifte: l.length - ab.length, km: s("m") / 1000, hoehenmeter: Math.round(s("fall")), luecken: s("luecken"), max: m ? Math.round(m * 3.6) : null, schnitt: s("sek") ? Math.round(s("m") / s("sek") * 3.6) : null, letzte: u && da(u) ? r.letzte : null, ...(r.liste ? { liste: r.liste.filter(da) } : {}) };
+}
+return { geloescht, loesche, holeZurueck, heute, druecke, dauer, gehtWeiter, vorher: (r, stand, tag) => vorher(ohneGeloeschte(r, stand, tag), stand, tag), mitVorher, eigene, trageNach, nimmWeg, anwenden: (r, stand, tag) => mitEigenen(anwenden(ohneGeloeschte(r, stand, tag), stand, tag), stand, tag) };
 })();
 let rAlle = r, steuerBild = ""; merkeTempo();
 const gezaehlt = () => Zaehl.anwenden(rAlle, kreis.zaehl, Liga.tagName(Date.now()));
@@ -879,7 +889,7 @@ function weiterVonSelbst() { const ab = Zaehl.gehtWeiter(rAlle, kreis.zaehl, Lig
 let nachAuf = false, nachVon = "Stuanmandlbahn", nachBis = "Dorfbahn Gerlos II", nachBild = "";
 function nachtragen(z) { kreis.zaehl = z; merkeKreis(); nachAuf = false; nachBild = ""; r = gezaehlt(); kopf(); werte(); steuer(); ligaAbgleich(true); }
 function nachtrag() {
-  const tag = Liga.tagName(Date.now()), v = Zaehl.vorher(rAlle, kreis.zaehl, tag), bild = [tag, nachAuf, nachVon, nachBis, v && v.ab, v && v.lifte].join("|"); if (bild === nachBild) return; nachBild = bild; const o = [];
+  const tag = Liga.tagName(Date.now()), weg = Zaehl.geloescht(kreis.zaehl, tag), v = Zaehl.vorher(rAlle, kreis.zaehl, tag), bild = [tag, nachAuf, nachVon, nachBis, v && v.ab, v && v.lifte, loeschAuf, (r.liste || []).length, weg.length].join("|"); if (bild === nachBild) return; nachBild = bild; const o = [];
   if (v) o.push(el("p", "", "Vor dem Start erkannt: " + [v.ab && v.ab + (v.ab === 1 ? " Abfahrt" : " Abfahrten"), v.lifte && v.lifte + (v.lifte === 1 ? " Liftfahrt" : " Liftfahrten")].filter(Boolean).join(", ") + "."), knopf("gross", "Mitzählen", () => nachtragen(Zaehl.mitVorher(kreis.zaehl, tag))));
   if (!nachAuf) o.push(knopf("gross zwei", "Abfahrt nachtragen", () => { nachAuf = true; nachtrag(); }));
   else {
@@ -889,6 +899,8 @@ function nachtrag() {
     for (const f of l) { const b = knopf("wahl", "", () => nachtragen(Zaehl.trageNach(kreis.zaehl, tag, { km: Math.round(f.km * 10) / 10, hm: f.hm, pisten: f.pisten }))); b.replaceChildren(); for (const q of f.pisten) { const s = el("i", "", q.nr); s.style.background = pistenfarbe(q.farbe); b.append(s); } b.append(el("b", "", komma(f.km, 1) + " km")); k.append(b); }
     k.append(knopf("gross zwei", "Abbrechen", () => { nachAuf = false; nachtrag(); })); o.push(k);
   }
+  if (loeschAuf || (r.liste || []).length) o.push(knopf("gross zwei", loeschAuf ? "Fertig" : "Fahrt löschen", () => { loeschAuf = !loeschAuf; werte(); nachtrag(); if (loeschAuf) $("liste").scrollIntoView({ block: "center" }); }));
+  if (weg.length) o.push(knopf("gross zwei", weg.length === 1 ? "Gelöschte Fahrt zurückholen" : weg.length + " gelöschte Fahrten zurückholen", () => nachtragen(Zaehl.holeZurueck(kreis.zaehl, tag))));
   $("nachtrag").replaceChildren(...o);
 }
 function steuer() {

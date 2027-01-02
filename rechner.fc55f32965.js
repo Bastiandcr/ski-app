@@ -171,6 +171,21 @@ function rechneTempo(p) {
   }
 }
 
+// Auf Skiern kommt Tempo nur aus Höhe. Wer schneller wird, als der Höhenverlust hergibt, hat einen GPS-Sprung, etwa beim Sitzen in der Hütte.
+const SPIELRAUM = 25; // Meter Reserve für ungenaue Höhen, Anschieben und Gegenhänge
+function pruefePhysik(p) {
+  const e = []; let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const q = p[i]; while (p[a].t < q.t - 30000) a++;
+    let m = -Infinity; for (let j = a; j < i; j++) if (e[j] > m) m = e[j];
+    const en = q.h + (q.vh || 0) ** 2 / 19.62;
+    if (m > -Infinity && q.vh > 8 && en > m + SPIELRAUM) { q.falsch = true; q.vh = null; e.push(q.h); } else e.push(m === -Infinity ? en : Math.max(q.h, Math.min(en, m)));
+  }
+  // Anlauf und Auslauf eines Sprungs gehören dazu
+  const mit = (i, s) => { const t0 = p[i].t; let v = Infinity; for (let j = i + s; j >= 0 && j < p.length && !p[j].falsch && Math.abs(p[j].t - t0) <= 10000 && p[j].vh > 1 && p[j].vh <= v + .5; j += s) { v = p[j].vh; rand.push(p[j]); } }, rand = [];
+  for (let i = 0; i < p.length; i++) if (p[i].falsch) { if (i && !p[i - 1].falsch) mit(i, -1); if (i < p.length - 1 && !p[i + 1].falsch) mit(i, 1); }
+  for (const q of rand) { q.falsch = true; q.vh = null; }
+}
 function glaetteHoehe(p) {
   let letzte = (p.find(q => q.alt !== null) || { alt: 0 }).alt;
   const h = p.map(q => (letzte = q.alt === null ? letzte : q.alt));
@@ -210,6 +225,7 @@ function strecke(p, a, b) {
     const o = p[i - 1], n = p[i], dt = (n.t - o.t) / 1000, d = Math.hypot(n.x - o.x, n.y - o.y);
     const anker = Math.hypot(n.x - ax, n.y - ay); if (anker > 40) { w.weg += anker; ax = n.x; ay = n.y; }
     if (dt > LUECKE) { if (d > 200) w.luecken++; w.fall += rand(von, von, i - 1) - rand(i - 1, von, i - 1); von = i; continue; }
+    if (o.falsch || n.falsch) continue;
     const v = dt <= 3 && o.vh !== null && n.vh !== null ? (o.vh + n.vh) / 2 : Math.hypot(d, n.h - o.h) / dt;
     if (v >= 1) { w.m += v * dt; w.sek += dt; }
   }
@@ -486,7 +502,7 @@ function auswerten(texte, daten, jetzt, tzMin, mitKarte) {
   r.hoehe = l.alt;
   if (!r.veraltet && l.v !== null) r.tempo = Math.round(l.v * 3.6);
   if (!p.length) return r;
-  haltePosition(p); nutzeBarometer(p); glaetteHoehe(p); rechneTempo(p);
+  haltePosition(p); nutzeBarometer(p); glaetteHoehe(p); rechneTempo(p); pruefePhysik(p);
   if (l.alt !== null) r.hoehe = Math.round(l.alt);
   if (!r.veraltet) r.tempo = l.v === null || l.vh === null ? null : Math.round(l.vh * 3.6);
   const karte = baueKarte(daten); karte.huetten = daten.huetten; if (daten.strasse) karte.strasse = baueStrasse(daten.strasse); const fahrten = grenzenAmLift(p, einordnen(p, karte), karte);
