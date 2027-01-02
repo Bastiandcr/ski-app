@@ -34,7 +34,8 @@ function werte() {
     m.append(t, el("div", "d", f.art === "lift" ? "Lift, " + Math.max(1, Math.round((f.bis - f.von) / 60000)) + " min" : komma(f.km, 1) + " km · " + f.hm + " m bergab"));
     z.append(el("time", "", uhrzeit(f.von)), m, v); return z;
   }) : [el("div", "", "")]));
-  if (!l.length) { const e = el("p", "", r.ohne ? "Tempo, Abfahrten und Kilometer gibt es nur mit der App Overland. Karte, Routen, Liftzeiten und Freunde gehen auch so." : "Hier erscheint jede Lift- und Pistenfahrt von heute."); e.id = "leer"; $("liste").replaceChildren(e); }
+  const ei = r.eigene || []; if (ei.length) { const z = ei.map((f, i) => { const d = el("div", "ab"), m = el("div"), t = el("div", "t"); for (const q of f.pisten) { const s = el("i", "", q.nr); s.style.background = pistenfarbe(q.farbe); t.append(s); } m.append(t, el("div", "d", komma(f.km, 1) + " km · " + f.hm + " m bergab · von Hand")); d.append(el("time", "", ""), m, knopf("weg", "Löschen", () => nachtragen(Zaehl.nimmWeg(kreis.zaehl, Liga.tagName(Date.now()), i)))); return d; }).reverse(); if (l.length) $("liste").append(...z); else $("liste").replaceChildren(...z); }
+  if (!l.length && !ei.length) { const e = el("p", "", r.ohne ? "Tempo, Abfahrten und Kilometer gibt es nur mit der App Overland. Karte, Routen, Liftzeiten und Freunde gehen auch so." : "Hier erscheint jede Lift- und Pistenfahrt von heute."); e.id = "leer"; $("liste").replaceChildren(e); }
 }
 
 // ---------- Grundlagen: Meter um einen Mittelpunkt, x nach Osten, y nach Norden, z hoch ----------
@@ -344,6 +345,20 @@ function teil(e, von, bis) {
   l.forEach((w, i) => { const a = e.p[i], b = e.p[i + 1], punkt = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], u = Math.max(0, (von * g - s) / (w || 1)), v = Math.min(1, (bis * g - s) / (w || 1)); if (u <= 1 && v >= 0 && v > u) { if (!p.length) p.push(punkt(u)); p.push(punkt(v)); } s += w; });
   const k = bis - von; return { ...e, m: Math.round(e.m * k), dz: Math.round(e.dz * k), s: e.s * k, g: e.g * k, v: e.v * k, von, bis, p };
 }
+// Nachtragen: bis zu drei verschiedene Abfahrten von einer Bergstation zu einer Station unten, nur über Pisten, kürzeste zuerst
+const stationen = netz => { const l = {}; for (const e of netz.kanten) if (!e.ab && e.n && (e.f === "lift" || e.f === "schlepp")) l[e.n] = e; return l; };
+function abfahrten(netz, vonLift, bisLift) {
+  const l = stationen(netz), a = l[vonLift], b = l[bisLift]; if (!a || !b) return [];
+  const mal = new Map(), r = [];
+  for (let i = 0; i < 8 && r.length < 3; i++) {
+    const nie = e => !istPiste(e) && e.f !== "weg", d = { ...netz, aus: netz.aus.map(x => x.filter(e => !nie(e) && !(istPiste(e) && e.dz < -15)).map(e => ({ ...e, f: e.f === "weg" ? "weg" : "blau", ab: false, s: (e.f === "weg" ? e.m * 4 : e.m) * (mal.get(e.i) || 1), e }))) };
+    const folge = wege(d, [[a.b, 0]], {}).zu(b.a).map(e => e.e); if (!folge.length) break;
+    for (const e of folge) if (istPiste(e)) mal.set(e.i, (mal.get(e.i) || 1) * 1.6);
+    const f = fasse(folge, "", 0), pisten = []; for (const q of f.schritte) if (q.art === "piste" && q.n && !pisten.some(p => p.nr === q.n)) pisten.push({ nr: q.n, farbe: q.f });
+    const s = pisten.map(p => p.nr) + ""; if (f.km > .2 && !r.some(q => q.s === s)) r.push({ km: Math.round(f.km * 10) / 10, hm: Math.round(f.hm), pisten, s });
+  }
+  return r.filter(q => q.km < r[0].km * 2).map(({ s, ...q }) => q);
+}
 // Wer schwarze Pisten meiden will, bekommt zuerst einen Weg ganz ohne. Gibt es keinen, sagt die Route das und nennt sie.
 function planeZiel(netz, start, z, o) {
   if (!o || !o.ohneSchwarz) return zumZiel(netz, start, z, o); const r = zumZiel(netz, start, z, { nie: e => e.f === "schwarz" }); if (!r.fehler || !start.length || r.da) return r;
@@ -635,7 +650,7 @@ function routenSatz(q, jetzt) {
   if (q.heim && jetzt) { if (q.ersatz) h.unshift(ohnePunkt(q.ersatz)); h.push(ohnePunkt(losSatz(q, jetzt)), ohnePunkt(busSatz(q, jetzt))); } const hh = h.filter(Boolean);
   return q.titel + (q.ab ? " ab " + q.ab : "") + ", etwa " + rdauer(q.min) + " ohne Pausen, " + (q.lifte === 1 ? "ein Lift" : q.lifte + " Lifte") + ". " + (s.length > 6 ? "Zuerst " + s.slice(0, 4).join(", dann ") + ". Die Aktionstaste sagt dir unterwegs den nächsten Schritt" : s.join(", dann ")) + ". " + hh.map(x => x + ". ").join("") + PRUEFEN;
 }
-return { planeUeber, setzeTempo, tagesschnitt, dauer, GRUNDTEMPO, zielwort, heimName, LIFTZEITEN, liftzeit, zeitFuer, baueNetz, startpunkte, startTal, planeZiel, planeKombi, planeRunde, liftschluss, spaetestens, planeHeimweg, losSatz, schafftSatz, busSatz, busZeiten, inGerlos, BUS, HEIM, abweichung, schwarzSatz, erreichbar, merkmal, gleichheit, gebietAm, GEBIETE, ziele, zielname, verstehe, fortschritt, naechsterSatz, routenSatz, vonSchritt, gleichText };
+return { stationen, abfahrten, planeUeber, setzeTempo, tagesschnitt, dauer, GRUNDTEMPO, zielwort, heimName, LIFTZEITEN, liftzeit, zeitFuer, baueNetz, startpunkte, startTal, planeZiel, planeKombi, planeRunde, liftschluss, spaetestens, planeHeimweg, losSatz, schafftSatz, busSatz, busZeiten, inGerlos, BUS, HEIM, abweichung, schwarzSatz, erreichbar, merkmal, gleichheit, gebietAm, GEBIETE, ziele, zielname, verstehe, fortschritt, naechsterSatz, routenSatz, vonSchritt, gleichText };
 
 })(), netz = Route.baueNetz(D.n), alleZiele = Route.ziele(netz); const MERK = "ski-vorschau-route", heuteTag = () => new Date().toDateString(), gemerkt = () => { try { const s = JSON.parse(localStorage.getItem(MERK)); return s && s.tag === heuteTag() ? s.route : null; } catch (e) { return null; } }; let route = D.z || (D.vorschau ? gemerkt() : null) || null, routeNeu = false, gewaehlt = null;
 let RAND = "#ffffff", RANDF = [1, 1, 1]; // Farbe, die die gewählte Route umrandet
@@ -831,13 +846,13 @@ const heute = (stand, tag) => (stand && stand[tag] && Array.isArray(stand[tag].i
 function druecke(stand, tag, was, jetzt, ab) {
   const n = { ...stand }, a = heute(stand, tag), i = a ? a.i.map(z => [...z]) : [], l = i[i.length - 1];
   if (was === "start") { if (!l || l[1] !== null) i.push([ab || jetzt, null]); } else if (l && l[1] === null) l[1] = jetzt;
-  if (i.length) n[tag] = { s: was === "start" ? "l" : was === "pause" ? "p" : "s", i }; for (const t of Object.keys(n).sort().slice(0, -14)) delete n[t]; return n;
+  if (i.length) n[tag] = { ...(a && a.v || !a && ab ? { v: 1 } : {}), s: was === "start" ? "l" : was === "pause" ? "p" : "s", i }; for (const t of Object.keys(n).filter(t => t[0] !== "+").sort().slice(0, -14)) delete n[t]; return n;
 }
 const dauer = (a, jetzt) => a ? a.i.reduce((s, [v, b]) => s + Math.max(0, (b === null ? jetzt : b) - v), 0) : 0;
 // Pause hält nur die Uhr an. Wer fährt, macht keine Pause: Fahrten zählen vom ersten Start bis zum Stopp, auch wenn „Weiter“ fehlt.
 function anwenden(r, stand, tag) {
   const a = heute(stand, tag); if (!a || !r || !r.fahrten) return r;
-  const los = a.i[0][0], ende = a.s === "s" ? a.i[a.i.length - 1][1] : Infinity, drin = f => (f.von + f.bis) / 2 >= los && f.von < ende, l = r.fahrten.filter(drin), ab = l.filter(f => f.ab), s = k => ab.reduce((x, f) => x + f[k], 0), m = ab.reduce((x, f) => Math.max(x, f.max), 0), u = r.fahrten.filter(f => f.ab).pop();
+  const los = a.v ? -Infinity : a.i[0][0], ende = a.s === "s" ? a.i[a.i.length - 1][1] : Infinity, drin = f => (f.von + f.bis) / 2 >= los && f.von < ende, l = r.fahrten.filter(drin), ab = l.filter(f => f.ab), s = k => ab.reduce((x, f) => x + f[k], 0), m = ab.reduce((x, f) => Math.max(x, f.max), 0), u = r.fahrten.filter(f => f.ab).pop();
   return { ...r, abfahrten: ab.length, lifte: l.length - ab.length, km: s("m") / 1000, hoehenmeter: Math.round(s("fall")), luecken: s("luecken"), max: m ? Math.round(m * 3.6) : null, schnitt: s("sek") ? Math.round(s("m") / s("sek") * 3.6) : null, letzte: u && drin(u) ? r.letzte : null, ...(r.liste ? { liste: r.liste.filter(drin) } : {}) };
 }
 // Pause vergessen? Gibt die Zeit zurück, seit der wieder gefahren wird, sonst null
@@ -845,7 +860,15 @@ function gehtWeiter(r, stand, tag, jetzt) {
   const a = heute(stand, tag); if (!a || a.s !== "p" || !r) return null; const seit = a.i[a.i.length - 1][1], f = (r.fahrten || []).find(f => f.von >= seit && f.bis - f.von > 60000);
   if (f) return f.von; return jetzt - seit > 120000 && !r.veraltet && r.tempo >= 12 && !(r.ort && /^im Lift/.test(r.ort.text)) ? jetzt : null;
 }
-return { heute, druecke, dauer, anwenden, gehtWeiter };
+// Fahrten vor dem ersten Start, die nicht zählen. „mitVorher“ nimmt sie alle dazu, auch wenn Overland sie erst später schickt.
+function vorher(r, stand, tag) { const a = heute(stand, tag); if (!a || a.v || !r || !r.fahrten) return null; const l = r.fahrten.filter(f => (f.von + f.bis) / 2 < a.i[0][0]), ab = l.filter(f => f.ab).length; return l.length ? { ab, lifte: l.length - ab } : null; }
+const mitVorher = (stand, tag) => heute(stand, tag) ? { ...stand, [tag]: { ...stand[tag], v: 1 } } : stand;
+// Von Hand nachgetragene Abfahrten: nur Kilometer und Höhenmeter aus dem Pistenplan, nie ein Tempo. Liegen getrennt unter „+Tag“.
+const NACH = "+", eigene = (stand, tag) => (stand && Array.isArray(stand[NACH + tag]) ? stand[NACH + tag] : []);
+function trageNach(stand, tag, f) { const n = { ...stand, [NACH + tag]: [...eigene(stand, tag), f].slice(0, 20) }; for (const t of Object.keys(n).filter(t => t[0] === NACH).sort().slice(0, -14)) delete n[t]; return n; }
+function nimmWeg(stand, tag, i) { const l = eigene(stand, tag).filter((f, j) => j !== i), n = { ...stand, [NACH + tag]: l }; if (!l.length) delete n[NACH + tag]; return n; }
+function mitEigenen(r, stand, tag) { const l = eigene(stand, tag); if (!l.length || !r) return r; const s = k => l.reduce((x, f) => x + f[k], 0); return { ...r, abfahrten: (r.abfahrten || 0) + l.length, km: (r.km || 0) + s("km"), hoehenmeter: (r.hoehenmeter || 0) + s("hm"), eigene: l }; }
+return { heute, druecke, dauer, gehtWeiter, vorher, mitVorher, eigene, trageNach, nimmWeg, anwenden: (r, stand, tag) => mitEigenen(anwenden(r, stand, tag), stand, tag) };
 })();
 let rAlle = r, steuerBild = ""; merkeTempo();
 const gezaehlt = () => Zaehl.anwenden(rAlle, kreis.zaehl, Liga.tagName(Date.now()));
@@ -853,7 +876,23 @@ r = gezaehlt();
 const steuerText = () => D.steuerText ? D.steuerText() : rAlle.ohne ? "Dafür brauchst du die App Overland." : rAlle.punkte && Date.now() - (rAlle.zeit || 0) < 15 * 60000 ? "Läuft auch gesperrt, solange Overland an ist." : "Von Overland kommt gerade nichts. Schau dort, ob „Tracking Enabled“ an ist.";
 function druecke(was, ab) { if (was === "stopp") weiterVonSelbst(); kreis.zaehl = Zaehl.druecke(kreis.zaehl, Liga.tagName(Date.now()), was, Date.now(), ab); merkeKreis(); r = gezaehlt(); steuerBild = ""; kopf(); werte(); steuer(); if (was === "stopp") ligaAbgleich(true); }
 function weiterVonSelbst() { const ab = Zaehl.gehtWeiter(rAlle, kreis.zaehl, Liga.tagName(Date.now()), Date.now()); if (ab !== null) { kreis.zaehl = Zaehl.druecke(kreis.zaehl, Liga.tagName(Date.now()), "start", Date.now(), ab); merkeKreis(); steuerBild = ""; } }
+let nachAuf = false, nachVon = "Stuanmandlbahn", nachBis = "Dorfbahn Gerlos II", nachBild = "";
+function nachtragen(z) { kreis.zaehl = z; merkeKreis(); nachAuf = false; nachBild = ""; r = gezaehlt(); kopf(); werte(); steuer(); ligaAbgleich(true); }
+function nachtrag() {
+  const tag = Liga.tagName(Date.now()), v = Zaehl.vorher(rAlle, kreis.zaehl, tag), bild = [tag, nachAuf, nachVon, nachBis, v && v.ab, v && v.lifte].join("|"); if (bild === nachBild) return; nachBild = bild; const o = [];
+  if (v) o.push(el("p", "", "Vor dem Start erkannt: " + [v.ab && v.ab + (v.ab === 1 ? " Abfahrt" : " Abfahrten"), v.lifte && v.lifte + (v.lifte === 1 ? " Liftfahrt" : " Liftfahrten")].filter(Boolean).join(", ") + "."), knopf("gross", "Mitzählen", () => nachtragen(Zaehl.mitVorher(kreis.zaehl, tag))));
+  if (!nachAuf) o.push(knopf("gross zwei", "Abfahrt nachtragen", () => { nachAuf = true; nachtrag(); }));
+  else {
+    const k = el("div", "nk"), namen = Object.keys(Route.stationen(netz)).filter(n => n !== "Schlepplift").sort((a, b) => a.localeCompare(b, "de")), wahl = (t, w, f) => { const l = el("label", "", t), s = el("select"); for (const n of namen) { const q = el("option", "", n); q.value = n; q.selected = n === w; s.append(q); } s.onchange = () => { f(s.value); nachtrag(); }; l.append(s); return l; };
+    k.append(wahl("Von oben an", nachVon, n => nachVon = n), wahl("Bis unten an", nachBis, n => nachBis = n)); const l = Route.abfahrten(netz, nachVon, nachBis);
+    k.append(el("p", "", l.length ? "Tippe auf deinen Weg. Die Kilometer kommen aus dem Pistenplan, ein Tempo gibt es dabei nicht." : "Von dort führt keine Piste direkt dorthin."));
+    for (const f of l) { const b = knopf("wahl", "", () => nachtragen(Zaehl.trageNach(kreis.zaehl, tag, { km: Math.round(f.km * 10) / 10, hm: f.hm, pisten: f.pisten }))); b.replaceChildren(); for (const q of f.pisten) { const s = el("i", "", q.nr); s.style.background = pistenfarbe(q.farbe); b.append(s); } b.append(el("b", "", komma(f.km, 1) + " km")); k.append(b); }
+    k.append(knopf("gross zwei", "Abbrechen", () => { nachAuf = false; nachtrag(); })); o.push(k);
+  }
+  $("nachtrag").replaceChildren(...o);
+}
 function steuer() {
+  nachtrag();
   const a = Zaehl.heute(kreis.zaehl, Liga.tagName(Date.now())), min = Math.floor(Zaehl.dauer(a, Date.now()) / 60000), zeit = a ? Math.floor(min / 60) + ":" + String(min % 60).padStart(2, "0") + " h" : "", erste = !a && rAlle.fahrten && rAlle.fahrten[0], s = a ? a.s : "";
   const [n, u, t] = s === "l" ? ["Zählt mit", steuerText(), [["Pause", "h", "pause"], ["Stopp", "r", "stopp"]]] : s === "p" ? ["Pause", "Fährst du wieder los, zählt die App von selbst weiter.", [["Weiter", "", "start"], ["Stopp", "r", "stopp"]]] : s === "s" ? ["Beendet", kreis.liga ? "Deine Werte kommen in die Bestenliste." : "Dein Tag ist fertig.", [["Wieder starten", "h", "start"]]] : erste ? ["Start vergessen?", "Du fährst seit " + uhrzeit(erste.von) + " Uhr. Mitzählen?", [["Ja, mitzählen", "", "start", erste.von], ["Nein, ab jetzt", "h", "start"]]] : ["Bereit", "Tippe auf Start, bevor du losfährst.", [["Start", "", "start"]]];
   const bild = [n, u, zeit].join("|"); if (bild === steuerBild) return; steuerBild = bild; const z = el("div", "z"), k = el("div", "t"); z.append(el("i"), el("b", "", n), el("span", "", zeit)); for (const [x, c, was, ab] of t) k.append(knopf(c, x, () => druecke(was, ab))); $("steuer").className = s; $("steuer").replaceChildren(z, el("p", "", u), k);
